@@ -1556,7 +1556,7 @@ function DiagGenerale {
     $fermi = @(Get-CimInstance Win32_Service -Filter "StartMode='Auto' and State<>'Running'" | Select-Object -First 12 -ExpandProperty Name)
     Dato ('Servizi automatici fermi: ' + $(if ($fermi.Count) { $fermi -join ', ' } else { 'nessuno' }))
     foreach ($e in @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; Level = 2; StartTime = (Get-Date).AddHours(-24) } -MaxEvents 8)) { Dato ('Errore di sistema ' + $e.TimeCreated.ToString('HH:mm') + ' ' + $e.ProviderName + ' id ' + $e.Id) }
-    foreach ($d in @(Get-PnpDevice -PresentOnly | Where-Object { $_.Status -eq 'Error' } | Select-Object -First 6)) { Dato ('Dispositivo in errore: ' + $d.FriendlyName) }
+    foreach ($d in @(Get-PnpDevice -PresentOnly | Where-Object { $_.Status -eq 'Error' } | Select-Object -First 6)) { Dato ('Dispositivo in errore: ' + $(if ($d.FriendlyName) { $d.FriendlyName } else { $d.InstanceId })) }
 }
 
 function Diagnosi([string]$tema, [bool]$mostra) {

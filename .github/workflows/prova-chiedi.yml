@@ -43,6 +43,7 @@ jobs:
             powershell -NoProfile -ExecutionPolicy Bypass -File chiedi.ps1
             "codice di uscita: $LASTEXITCODE"
           }
+          exit 0
 
       - name: Percorso IA con servizio finto in locale
         if: always()
@@ -54,7 +55,7 @@ jobs:
           $sr = New-Object IO.StreamReader($c.Request.InputStream); $body = $sr.ReadToEnd()
           [IO.File]::WriteAllText('stub_ricevuto.txt', ($c.Request.Headers['x-rinascita-chiave'] + "`n" + $body))
           $r = '{"spiegazione":"Prova: riavvio lo spooler","comandi":["Get-Service Spooler","Remove-Item C:\\Windows\\x","Restart-Service Spooler"]}'
-          $b = [Text.Encoding]::UTF8.GetBytes($r); $c.Response.ContentType = 'application/json'; $c.Response.OutputStream.Write($b, 0, $b.Length); $c.Response.Close(); $l.Stop()
+          $b = [Text.Encoding]::UTF8.GetBytes($r); $c.Response.ContentType = 'application/json'; $c.Response.OutputStream.Write($b, 0, $b.Length); $c.Response.Close(); Start-Sleep -Seconds 2; $l.Stop()
           '@
           Start-Process powershell -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'stub.ps1'
           Start-Sleep -Seconds 5
@@ -90,4 +91,6 @@ jobs:
             }
           }
           if (Test-Path stub_ricevuto.txt) { $t = ((Get-Content stub_ricevuto.txt -Raw) -replace '%', '%25' -replace "`r", '%0D' -replace "`n", '%0A'); Write-Host "::notice title=stub ricevuto::$t" }
+          $rp = Get-ChildItem -Path ([Environment]::GetFolderPath('Desktop')), "$env:PUBLIC\Desktop", 'C:\' -Filter 'RinascitaPC_rapporto_*' -Recurse -Depth 1 -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 1
+          if ($rp) { $x = ((Get-Content $rp.FullName) | Select-String -Pattern 'CHIEDI|Chiedi' -Context 0,25 | Out-String); $x = $x -replace '%', '%25' -replace "`r", '%0D' -replace "`n", '%0A'; Write-Host "::notice title=rapporto CHIEDI::$x" }
           if (Test-Path out16.txt) { $t = ((Get-Content out16.txt -Tail 60) -join "`n"); $t = $t -replace '%', '%25' -replace "`r", '%0D' -replace "`n", '%0A'; Write-Host "::notice title=opzione16 programma::$t" }
