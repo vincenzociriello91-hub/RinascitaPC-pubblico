@@ -33,12 +33,16 @@ setlocal EnableExtensions
 :: Se lo script parte da PowerShell 7 (es. Terminale di Windows), PSModulePath punta ai suoi
 :: moduli e il PowerShell 5.1 usato qui non trova i comandi: vuota, 5.1 rimette i suoi percorsi.
 set "PSModulePath="
-set "VERSIONE=4.3 del 19-11-2026"
+set "VERSIONE=4.4 del 11-12-2026"
 :: Invio del rapporto via internet, per i PC senza Google Drive per desktop.
 :: RAPPORTO_URL = indirizzo della web app RinascitaPC_ricevitore.gs (vuoto = invio via internet spento)
 set "RAPPORTO_URL=https://script.google.com/macros/s/AKfycbz5eZc7TlzV4RdVIGaoaqr5JZH05P6geqzIIAsYAzhdZAgcLLznEGbgZiFGv1hmQeRf/exec"
 :: Chiave del ricevitore: vuota nel repository pubblico, viene inserita solo nella versione pubblicata.
 set "RAPPORTO_KEY="
+:: Opzione 16 (CHIEDI): servizio IA su Cloudflare. CHIEDI_KEY e' vuota nel repository pubblico (IA spenta, restano le ricette interne):
+:: viene inserita solo nella versione pubblicata, come RAPPORTO_KEY.
+set "CHIEDI_URL=https://rinascita-ia.vincenzociriello91.workers.dev/chiedi"
+set "CHIEDI_KEY="
 set "INIZIO=%date% %time%"
 title RinascitaPC %VERSIONE% - Windows 10 e 11
 :: versione sconosciuta = 99999: si prosegue, cosi' un errore di lettura non blocca lo script
@@ -135,6 +139,7 @@ echo   12. Apri la scheda hardware completa del PC
 echo   13. VERIFICA: e' andato tutto bene? (sola lettura, consigliata dopo il riavvio)
 echo   14. RIPARA TUTTO: sistema da solo i punti della verifica, riavvii compresi
 echo   15. ANALISI COMPLETA del PC, hardware e software (sola lettura)
+echo   16. CHIEDI: scrivi cosa non va (stampante, internet...) e lo sistemo da solo
 echo.
 echo    0. Esci
 echo.
@@ -160,6 +165,7 @@ if "%SCELTA%"=="12" (start "" notepad "%OUT%\analisi_hardware.txt" & goto menu)
 if "%SCELTA%"=="13" (call :verifica & goto fatto)
 if "%SCELTA%"=="14" goto ripara_tutto
 if "%SCELTA%"=="15" (call :analisi_completa & goto fatto)
+if "%SCELTA%"=="16" (call :chiedi & goto fatto)
 if "%SCELTA%"=="0"  goto esci
 goto menu
 
@@ -293,7 +299,7 @@ if not defined REPORT exit /b
 set "PS=$ErrorActionPreference='SilentlyContinue'; $o=New-Object Collections.Generic.List[string]; function Sez($t){ $o.Add(''); $o.Add('=' * 72); $o.Add('  ' + $t); $o.Add('=' * 72) }; function Fil($t,$f){ if($f -and (Test-Path -LiteralPath $f)){ Sez $t; foreach($x in Get-Content -LiteralPath $f){ $o.Add([string]$x) } } }"
 set "PS=%PS%; $o.Add('RAPPORTO RinascitaPC ' + $env:VERSIONE + ' - da allegare in chat'); $o.Add('Creato il ' + (Get-Date -Format 'dd-MM-yyyy HH:mm') + ' - sessione iniziata il ' + $env:INIZIO); $o.Add('PC: ' + $env:HW_NOME + ' - ' + $env:HW_WIN); $o.Add('CPU: ' + $env:HW_CPU + ' - Grafica: ' + $env:HW_GPU); $o.Add('RAM: ' + $env:HW_RAM + ' GB - Disco: ' + $env:HW_DISCO + ' - Batteria: ' + $env:HW_BATTTXT + ' - Internet: ' + $env:HW_RETE_TXT); if($env:HW_GESTITO -eq '1'){ $o.Add('PC gestito da azienda o scuola') }; if($env:HW_ALTROUTENTE){ $o.Add('Avviato da un altro amministratore, impostazioni applicate all''utente ' + $env:HW_ALTROUTENTE) }"
 set "PS=%PS%; $r=@(); if(Test-Path -LiteralPath $env:LOG){ $r=@(Get-Content -LiteralPath $env:LOG) }; Sez 'RIEPILOGO'; $sum=@($r | Where-Object { $_ -match 'RIEPILOGO: |VERIFICA: |=== ' }); $att=@($r | Where-Object { $_ -cmatch '\] DA CONTROLLARE - ' }); if($sum.Count -eq 0){ $o.Add('Nessuna operazione completata in questa sessione') } else { foreach($x in $sum){ $o.Add($x) } }; if($att.Count -gt 0){ $o.Add(''); $o.Add('Punti da controllare:'); foreach($x in $att){ $o.Add($x) } } else { $o.Add('Nessun passaggio da controllare') }"
-set "PS=%PS%; Fil 'REGISTRO COMPLETO DELLE OPERAZIONI' $env:LOG; Fil 'VERIFICA - OPZIONE 13' (Join-Path $env:OUT 'verifica.txt'); Fil 'ANALISI COMPLETA - OPZIONE 15' (Join-Path $env:OUT 'analisi_completa.txt'); Fil 'PRIMA E DOPO' (Join-Path $env:OUT 'misure.txt'); Fil 'DIAGNOSTICA HARDWARE E CONSIGLI' (Join-Path $env:OUT 'diagnostica.txt'); Fil 'SCHEDA HARDWARE' (Join-Path $env:OUT 'analisi_hardware.txt'); Sez 'FILE DELLA SESSIONE'; $o.Add('Cartella: ' + $env:OUT); foreach($f in Get-ChildItem -LiteralPath $env:OUT -File){ $o.Add('  ' + $f.Name + ' - ' + [math]::Ceiling($f.Length/1KB) + ' KB') }"
+set "PS=%PS%; Fil 'REGISTRO COMPLETO DELLE OPERAZIONI' $env:LOG; Fil 'VERIFICA - OPZIONE 13' (Join-Path $env:OUT 'verifica.txt'); Fil 'ANALISI COMPLETA - OPZIONE 15' (Join-Path $env:OUT 'analisi_completa.txt'); Fil 'CHIEDI - OPZIONE 16' (Join-Path $env:OUT 'chiedi.txt'); Fil 'PRIMA E DOPO' (Join-Path $env:OUT 'misure.txt'); Fil 'DIAGNOSTICA HARDWARE E CONSIGLI' (Join-Path $env:OUT 'diagnostica.txt'); Fil 'SCHEDA HARDWARE' (Join-Path $env:OUT 'analisi_hardware.txt'); Sez 'FILE DELLA SESSIONE'; $o.Add('Cartella: ' + $env:OUT); foreach($f in Get-ChildItem -LiteralPath $env:OUT -File){ $o.Add('  ' + $f.Name + ' - ' + [math]::Ceiling($f.Length/1KB) + ' KB') }"
 set "PS=%PS%; $t=$o -join [Environment]::NewLine; $sn=[string]$env:HW_SERIALE; if($sn.Length -gt 4){ $t=$t.Replace($sn, ('*' * ($sn.Length - 4)) + $sn.Substring($sn.Length - 4)) }; [IO.File]::WriteAllText($env:REPORT, $t + [Environment]::NewLine, (New-Object Text.UTF8Encoding($true))); if(Test-Path -LiteralPath $env:REPORT){ exit 0 }; exit 1"
 powershell -NoProfile -ExecutionPolicy Bypass -Command "%PS%"
 if errorlevel 1 (echo   Rapporto non creato: controlla lo spazio libero sul disco.& exit /b)
@@ -1265,7 +1271,354 @@ powershell -NoProfile -Command "$av=@(Get-CimInstance -Namespace root/SecurityCe
 if errorlevel 1 (call :esito "Due antivirus attivi" OK "disinstallazione dell'altro antivirus aperta: completala nella sua finestra") else (call :esito "Due antivirus attivi" ATT "disinstallazione non trovata: usa lo strumento di rimozione ufficiale del produttore (per Norton: Norton Remove and Reinstall)")
 exit /b
 
-:: Da qui in giu' c'e' solo lo script PowerShell dell'opzione 15: il batch non arriva mai qui.
+:: ==========================================================================
+:: Opzione 16: CHIEDI. Scrivi cosa non va; se c'e' internet l'IA propone i comandi (controllati
+:: da una lista di comandi ammessi), altrimenti o se restano problemi si usano le ricette interne.
+:: Lo script PowerShell sta in fondo al file, tra i due segnaposto: viene estratto nella cartella della sessione.
+:chiedi
+call :titolo "CHIEDI - DIMMI COSA NON VA E LO SISTEMO"
+echo.
+echo   Scrivi cosa non va, con parole tue. Esempi:
+echo     la stampante non stampa
+echo     internet non funziona
+echo   Il PC viene controllato e riparato da solo (prima un punto di ripristino).
+echo.
+set "CHIEDI_TESTO="
+set /p "CHIEDI_TESTO=  Cosa non va? "
+if not defined CHIEDI_TESTO (call :log "Nessuna richiesta scritta" & exit /b)
+set "CHIEDI_TESTO=%CHIEDI_TESTO:"=%"
+call :con_ripristino chiedi_esegui
+exit /b
+
+:chiedi_esegui
+set "CPS=%OUT%\chiedi.ps1"
+powershell -NoProfile -Command "$t=[IO.File]::ReadAllText($env:SELF); $p=($t -split ('#PS' + '_CHIEDI#'),2); if($p.Count -lt 2){ exit 1 }; $q=($p[1] -split ('#PS' + '_ANALISI#'),2); [IO.File]::WriteAllText($env:CPS, $q[0], (New-Object Text.UTF8Encoding($true))); exit 0"
+if errorlevel 1 (call :esito "Chiedi" ATT "parte CHIEDI non trovata nello script" & exit /b)
+powershell -NoProfile -ExecutionPolicy Bypass -File "%CPS%"
+set "RC=%errorlevel%"
+del "%CPS%" >nul 2>&1
+if "%RC%"=="0" (call :esito "Chiedi" OK "fatto, nessun punto residuo") else (call :esito "Chiedi" ATT "%RC% punti da fare a mano: leggi la sezione CHIEDI del rapporto")
+exit /b
+
+:: Da qui in giu' ci sono solo gli script PowerShell delle opzioni 16 e 15: il batch non arriva mai qui.
+#PS_CHIEDI#
+# CHIEDI RinascitaPC - opzione 16: capisce la richiesta, diagnostica e ripara da solo
+# Con internet: chiede un piano all'IA (servizio gratuito su Cloudflare), controlla ogni comando
+# con una lista di comandi ammessi e lo esegue. Senza internet, o se restano problemi: ricette interne.
+$ErrorActionPreference = 'SilentlyContinue'
+$ProgressPreference = 'SilentlyContinue'
+$auto = ($env:CHIEDI_AUTO -eq '1')
+$cartella = $env:OUT
+if (-not $cartella) { $cartella = [IO.Path]::GetTempPath() }
+$out = Join-Path $cartella 'chiedi.txt'
+$script:residui = New-Object Collections.Generic.List[string]
+$script:testo = New-Object Collections.Generic.List[string]
+$script:probl = New-Object Collections.Generic.List[string]
+$script:mostra = $true
+$script:riavvio = $false
+
+function Riga([string]$t, [string]$col = 'Gray') {
+    Write-Host ('  ' + $t) -ForegroundColor $col
+    try { Add-Content -LiteralPath $out -Value ('[' + (Get-Date -Format 'HH:mm:ss') + '] ' + $t) -Encoding UTF8 } catch {}
+}
+function Dato([string]$t) { if ($script:mostra) { Riga $t }; $script:testo.Add($t) }
+function Prob([string]$t) { $script:probl.Add($t) }
+
+# ---- Controllo dei comandi proposti dall'IA: solo questi, una riga, niente di distruttivo ----
+$Ammessi = 'get-printer', 'get-printerport', 'get-printerdriver', 'get-printjob', 'remove-printjob', 'remove-printer', 'set-printer', 'add-printerport', 'add-printerdriver', 'get-service', 'restart-service', 'start-service', 'stop-service', 'set-service', 'get-netadapter', 'restart-netadapter', 'enable-netadapter', 'get-netipconfiguration', 'clear-dnsclientcache', 'test-netconnection', 'resolve-dnsname', 'ipconfig', 'netsh', 'pnputil', 'get-pnpdevice', 'get-winevent', 'get-process', 'where-object', 'select-object', 'sort-object', 'format-list', 'format-table', 'out-string'
+$ServiziOk = '(?i)\b(Spooler|PrintNotify|Dnscache|Dhcp|NlaSvc|netprofm|WlanSvc|Wcmsvc|Eaphost)\b'
+
+# shortcut: i nomi di stampanti di rete (\\server\nome) sono bloccati dal controllo; si usano le ricette interne
+function Valida([string]$c) {
+    $c = $c.Trim()
+    if ($c.Length -lt 3 -or $c.Length -gt 300) { return 'lunghezza non valida' }
+    if ($c -match '[;&`{}<>\r\n$]') { return 'caratteri non ammessi' }
+    foreach ($st in ($c -split '\|')) {
+        $t = ($st.Trim() -split '\s+')[0].ToLower()
+        if ($Ammessi -notcontains $t) { return ('comando non ammesso: ' + $t) }
+    }
+    if ($c -match '(?i)^ipconfig' -and $c -notmatch '(?i)^ipconfig(\s+/(flushdns|release|renew|registerdns|all))?$') { return 'ipconfig: opzione non ammessa' }
+    if ($c -match '(?i)^netsh' -and $c -notmatch '(?i)^netsh\s+(winsock\s+reset|int(erface)?\s+ip\s+reset)$') { return 'netsh: solo il reset di rete' }
+    if ($c -match '(?i)^pnputil' -and $c -notmatch '(?i)^pnputil\s+/scan-devices$') { return 'pnputil: solo /scan-devices' }
+    if ($c -match '(?i)\b(start|stop|restart|set)-service\b' -and $c -notmatch $ServiziOk) { return 'servizio non ammesso' }
+    if ($c -match '(?i)\bset-service\b' -and $c -notmatch '(?i)-StartupType\s+(Automatic|Manual)\b') { return 'Set-Service: solo avvio Automatic o Manual' }
+    if ($c -match '(?i)-InfPath|-ComputerName|-Credential|-Uri\b|https?:|\.exe|\.bat|\.cmd|\.ps1|\.dll|\\\\') { return 'parametro non ammesso' }
+    return $null
+}
+
+if ($env:CHIEDI_TEST -eq '1') {
+    $si = @('Restart-Service Spooler', 'Get-Printer | Where-Object -Property PrinterStatus -ne Normal', 'ipconfig /flushdns', 'netsh winsock reset', 'Set-Service -Name Spooler -StartupType Automatic', 'Get-NetAdapter | Restart-NetAdapter', 'pnputil /scan-devices')
+    $no = @('Remove-Item C:\x', 'Restart-Service WinDefend', 'Stop-Computer', 'Get-Printer; calc', 'Invoke-WebRequest http://x', 'ipconfig /all > a.txt', 'netsh advfirewall set allprofiles state off', 'Set-Service Spooler -StartupType Disabled', 'Get-Printer | ForEach-Object { x }', 'powershell -c x', 'Get-Content $env:USERPROFILE', 'Add-PrinterDriver -Name x -InfPath c:\a.inf', 'ipconfig /release6')
+    $errori = 0
+    foreach ($c in $si) { $v = Valida $c; if ($v) { Write-Host ('ATTESO OK ma rifiutato: ' + $c + ' -> ' + $v); $errori++ } }
+    foreach ($c in $no) { if (-not (Valida $c)) { Write-Host ('ATTESO NO ma accettato: ' + $c); $errori++ } }
+    Write-Host ('Prova del controllo comandi: ' + $errori + ' errori')
+    exit $errori
+}
+
+function Esegui([string]$c) {
+    $r = ''
+    try { $r = (& ([scriptblock]::Create($c)) 2>&1 | Out-String).Trim() } catch { $r = 'ERRORE: ' + $_.Exception.Message }
+    if ($r.Length -gt 700) { $r = $r.Substring(0, 700) + ' ...' }
+    return $r
+}
+
+function Conto([int]$s) {
+    Riga ('Parto tra ' + $s + ' secondi. Premi un tasto per ANNULLARE.') 'Yellow'
+    for ($i = 0; $i -lt ($s * 2); $i++) {
+        try { if ([Console]::KeyAvailable) { [void][Console]::ReadKey($true); return $false } } catch { return $true }
+        Start-Sleep -Milliseconds 500
+    }
+    return $true
+}
+
+# ---- Servizio IA online ----
+function ChiediIA([string]$richiesta, [string]$diagnosi) {
+    try {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        $d = $diagnosi
+        foreach ($x in @($env:COMPUTERNAME, $env:USERNAME)) { if ($x -and $x.Length -ge 3) { $d = $d.Replace($x, '***') } }
+        $b = ConvertTo-Json -InputObject @{ richiesta = $richiesta; diagnosi = $d } -Compress
+        return (Invoke-RestMethod -Uri $env:CHIEDI_URL -Method Post -Headers @{ 'x-rinascita-chiave' = $env:CHIEDI_KEY } -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($b)) -TimeoutSec 60 -ErrorAction Stop)
+    } catch {
+        Riga ('Servizio IA non raggiungibile: ' + $_.Exception.Message) 'Yellow'
+        return $null
+    }
+}
+
+function EseguiPiano($piano) {
+    Riga ('IA: ' + $piano.spiegazione) 'Cyan'
+    $buoni = @()
+    foreach ($c in @($piano.comandi)) {
+        $v = Valida ([string]$c)
+        if ($v) { Riga ('Scartato (' + $v + '): ' + $c) 'Yellow' } else { $buoni += [string]$c }
+    }
+    if ($buoni.Count -eq 0) { Riga 'Nessun comando da eseguire proposto dall IA.'; return }
+    Riga 'Comandi che eseguo:'
+    foreach ($c in $buoni) { Riga ('   ' + $c) }
+    if (-not $auto) { if (-not (Conto 10)) { Riga 'Piano dell IA annullato da te.' 'Yellow'; return } }
+    foreach ($c in $buoni) {
+        $o = Esegui $c
+        Riga ('> ' + $c)
+        if ($o) { Riga ('   ' + ($o -replace '\s*\r?\n\s*', ' | ')) }
+    }
+}
+
+# ---- Stampante ----
+$Virtuali = 'PDF|XPS|OneNote|Fax|Send To'
+
+function DiagStampante {
+    $sp = Get-Service -Name Spooler
+    Dato ('Spooler di stampa: ' + $sp.Status + ', avvio ' + $sp.StartType)
+    if ($sp.Status -ne 'Running') { Prob 'lo spooler di stampa e fermo'; return }
+    if ($sp.StartType -ne 'Automatic') { Prob 'lo spooler non parte da solo con Windows' }
+    $pr = @(Get-Printer)
+    $cim = @(Get-CimInstance Win32_Printer)
+    if ($pr.Count -eq 0) { Dato 'Nessuna stampante installata'; Prob 'nessuna stampante installata: aggiungila da Impostazioni - Stampanti'; return }
+    $def = ($cim | Where-Object { $_.Default } | Select-Object -First 1).Name
+    Dato ('Stampante predefinita: ' + $(if ($def) { $def } else { 'nessuna' }))
+    $reali = @($pr | Where-Object { $_.Name -notmatch $Virtuali })
+    if ($reali.Count -gt 0 -and (-not $def -or $def -match $Virtuali)) { Prob 'la stampante predefinita non e una stampante vera' }
+    foreach ($p in $pr) {
+        $w = $cim | Where-Object { $_.Name -eq $p.Name } | Select-Object -First 1
+        $off = (($w -and $w.WorkOffline) -or ([string]$p.PrinterStatus -match 'Offline'))
+        $riga = 'Stampante "' + $p.Name + '" porta ' + $p.PortName + ', driver ' + $p.DriverName + ', stato ' + $p.PrinterStatus
+        if ($off) { $riga += ', OFFLINE' }
+        Dato $riga
+        if ($p.Name -match $Virtuali) { continue }
+        if ($off) { Prob ('stampante offline: ' + $p.Name) }
+        if ([string]$p.PrinterStatus -match 'Error|PaperJam|PaperOut|NoToner|DoorOpen|Paused|UserIntervention|OutOfMemory') { Prob ('stato ' + $p.PrinterStatus + ' su ' + $p.Name + ' (controlla carta, toner, sportelli)') }
+        $po = Get-PrinterPort -Name $p.PortName
+        if ($po -and $po.PrinterHostAddress) {
+            $up = Test-Connection -ComputerName $po.PrinterHostAddress -Count 1 -Quiet
+            Dato ('  stampante di rete ' + $po.PrinterHostAddress + ': ' + $(if ($up) { 'risponde' } else { 'NON risponde' }))
+            if (-not $up) { Prob ('la stampante di rete ' + $p.Name + ' (' + $po.PrinterHostAddress + ') non risponde: accendila, controlla che sia sulla stessa rete e che l indirizzo non sia cambiato') }
+        } elseif ($p.PortName -match '^(USB|DOT4)') {
+            Dato '  collegata via USB: se e spenta o scollegata risulta offline'
+        }
+        $jobs = @(Get-PrintJob -PrinterName $p.Name)
+        if ($jobs.Count -gt 0) {
+            $bloc = @($jobs | Where-Object { [string]$_.JobStatus -match 'Error|Blocked|Offline|Paused|Deleting|UserIntervention' })
+            Dato ('  coda: ' + $jobs.Count + ' lavori, ' + $bloc.Count + ' bloccati')
+            if ($bloc.Count -gt 0) { Prob ('coda di stampa bloccata su ' + $p.Name) }
+        }
+    }
+    $sf = @(Get-ChildItem (Join-Path $env:SystemRoot 'System32\spool\PRINTERS') -Force -File)
+    Dato ('File nella cartella di spool: ' + $sf.Count)
+    foreach ($e in @(Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-PrintService/Admin'; Level = 2; StartTime = (Get-Date).AddDays(-3) } -MaxEvents 4)) {
+        $m = ($e.Message -replace '\s+', ' ')
+        if ($m.Length -gt 160) { $m = $m.Substring(0, 160) }
+        Dato ('Errore di stampa ' + $e.TimeCreated.ToString('dd/MM HH:mm') + ' id ' + $e.Id + ': ' + $m)
+    }
+}
+
+function RiparaStampante {
+    Riga 'Fermo lo spooler, svuoto la coda di stampa e lo riavvio'
+    Set-Service -Name Spooler -StartupType Automatic
+    Stop-Service -Name Spooler -Force
+    Start-Sleep -Seconds 2
+    Get-ChildItem (Join-Path $env:SystemRoot 'System32\spool\PRINTERS') -Force -File | Remove-Item -Force
+    Start-Service -Name Spooler
+    Start-Sleep -Seconds 3
+    foreach ($w in @(Get-WmiObject Win32_Printer | Where-Object { $_.WorkOffline })) {
+        Riga ('Riporto online: ' + $w.Name)
+        $w.WorkOffline = $false
+        [void]$w.Put()
+    }
+    foreach ($p in @(Get-Printer | Where-Object { [string]$_.PrinterStatus -match 'Paused' })) {
+        Riga ('Tolgo la pausa: ' + $p.Name)
+        $w = Get-CimInstance Win32_Printer | Where-Object { $_.Name -eq $p.Name } | Select-Object -First 1
+        if ($w) { [void](Invoke-CimMethod -InputObject $w -MethodName Resume) }
+    }
+    $reali = @(Get-CimInstance Win32_Printer | Where-Object { $_.Name -notmatch $Virtuali })
+    $def = Get-CimInstance Win32_Printer | Where-Object { $_.Default } | Select-Object -First 1
+    if ($reali.Count -eq 1 -and (-not $def -or $def.Name -match $Virtuali)) {
+        Riga ('Imposto come predefinita: ' + $reali[0].Name)
+        [void](Invoke-CimMethod -InputObject $reali[0] -MethodName SetDefaultPrinter)
+    }
+}
+
+# ---- Internet ----
+function DiagInternet {
+    $ad = @(Get-NetAdapter -Physical)
+    if ($ad.Count -eq 0) { $ad = @(Get-NetAdapter) }
+    foreach ($a in $ad) { Dato ('Scheda ' + $a.Name + ' (' + $a.InterfaceDescription + '): ' + $a.Status) }
+    $su = @($ad | Where-Object { $_.Status -eq 'Up' })
+    if ($su.Count -eq 0) { Prob 'nessuna scheda di rete attiva: controlla cavo, interruttore Wi-Fi o modalita aereo'; return }
+    $gw = $null
+    foreach ($c in @(Get-NetIPConfiguration | Where-Object { $_.NetAdapter.Status -eq 'Up' })) {
+        $ip = ($c.IPv4Address | Select-Object -First 1).IPAddress
+        $g = ($c.IPv4DefaultGateway | Select-Object -First 1).NextHop
+        Dato ('IP ' + $ip + ', gateway ' + $g + ', DNS ' + (@($c.DnsServer.ServerAddresses) -join ', ') + ' su ' + $c.InterfaceAlias)
+        if ($ip -like '169.254.*') { Prob ('il router non ha dato un indirizzo IP a ' + $c.InterfaceAlias) }
+        if ($g -and -not $gw) { $gw = $g }
+    }
+    if (-not $gw) { Prob 'nessun router (gateway) configurato' } else {
+        $r = Test-Connection -ComputerName $gw -Count 2 -Quiet
+        Dato ('Ping al router ' + $gw + ': ' + $(if ($r) { 'risponde' } else { 'nessuna risposta' }))
+        if (-not $r) { Prob ('il router ' + $gw + ' non risponde: controlla che sia acceso e il segnale Wi-Fi') }
+    }
+    $i = Test-Connection -ComputerName 1.1.1.1 -Count 2 -Quiet
+    Dato ('Ping a internet (1.1.1.1): ' + $(if ($i) { 'risponde' } else { 'nessuna risposta' }))
+    if (-not $i) { Prob 'il PC non esce su internet' }
+    $n = $null
+    try { $n = Resolve-DnsName -Name www.microsoft.com -Type A -DnsOnly -ErrorAction Stop } catch {}
+    Dato ('Risoluzione nomi (DNS): ' + $(if ($n) { 'ok' } else { 'FALLITA' }))
+    if ($i -and -not $n) { Prob 'internet c e ma il DNS non risolve i nomi' }
+    $px = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings'
+    if ($px.ProxyEnable -eq 1) { Dato ('Proxy attivo: ' + $px.ProxyServer) }
+    if ($i -and $n) {
+        $h = $null
+        try { $h = (Invoke-WebRequest -Uri 'http://www.msftconnecttest.com/connecttest.txt' -UseBasicParsing -TimeoutSec 8 -ErrorAction Stop).Content } catch {}
+        if ($h -and ([string]$h -notmatch 'Microsoft Connect Test')) { Prob 'la rete chiede una pagina di accesso (hotspot): apri il browser e accedi' }
+        elseif (-not $h) { Prob 'ping e DNS vanno ma il web no: controlla proxy (vedi sopra), VPN o firewall' }
+    }
+}
+
+function RiparaInternet {
+    foreach ($a in @(Get-NetAdapter -Physical | Where-Object { $_.Status -eq 'Disabled' })) {
+        Riga ('Abilito la scheda ' + $a.Name)
+        Enable-NetAdapter -Name $a.Name -Confirm:$false
+    }
+    Start-Sleep -Seconds 3
+    Riga 'Svuoto la cache DNS'
+    Clear-DnsClientCache
+    [void](ipconfig /flushdns)
+    if (-not (Test-Connection -ComputerName 1.1.1.1 -Count 2 -Quiet)) {
+        Riga 'Rinnovo l indirizzo IP e riavvio la scheda di rete'
+        [void](ipconfig /release)
+        [void](ipconfig /renew)
+        foreach ($a in @(Get-NetAdapter -Physical | Where-Object { $_.Status -eq 'Up' })) { Restart-NetAdapter -Name $a.Name -Confirm:$false }
+        Start-Sleep -Seconds 10
+    }
+    $dnsOk = $false
+    try { $dnsOk = [bool](Resolve-DnsName -Name www.microsoft.com -Type A -DnsOnly -ErrorAction Stop) } catch {}
+    if ((Test-Connection -ComputerName 1.1.1.1 -Count 2 -Quiet) -and -not $dnsOk) {
+        Riga 'Il DNS non risponde: imposto 1.1.1.1 e 8.8.8.8 sulle schede attive (per tornare indietro: DNS automatico dalle proprieta della scheda)' 'Yellow'
+        foreach ($a in @(Get-NetAdapter -Physical | Where-Object { $_.Status -eq 'Up' })) { Set-DnsClientServerAddress -InterfaceIndex $a.ifIndex -ServerAddresses '1.1.1.1', '8.8.8.8' }
+        Clear-DnsClientCache
+    }
+    if (-not (Test-Connection -ComputerName 1.1.1.1 -Count 2 -Quiet)) {
+        Riga 'Ancora niente internet: reimposto Winsock e TCP/IP (serve riavviare il PC)' 'Yellow'
+        [void](netsh winsock reset)
+        [void](netsh int ip reset)
+        $script:riavvio = $true
+    }
+}
+
+# ---- Diagnosi generale (richieste senza ricetta) ----
+function DiagGenerale {
+    $os = Get-CimInstance Win32_OperatingSystem
+    Dato ('Windows: ' + $os.Caption + ' build ' + $os.BuildNumber + ', acceso da ' + [int]((Get-Date) - $os.LastBootUpTime).TotalDays + ' giorni')
+    $libero = [math]::Round((Get-PSDrive -Name ($env:SystemDrive.Substring(0, 1))).Free / 1GB, 1)
+    Dato ('Spazio libero su ' + $env:SystemDrive + ': ' + $libero + ' GB; RAM libera: ' + [math]::Round($os.FreePhysicalMemory / 1MB, 1) + ' di ' + [math]::Round($os.TotalVisibleMemorySize / 1MB, 1) + ' GB')
+    if ($libero -lt 5) { Prob 'poco spazio libero sul disco di sistema' }
+    $fermi = @(Get-CimInstance Win32_Service -Filter "StartMode='Auto' and State<>'Running'" | Select-Object -First 12 -ExpandProperty Name)
+    Dato ('Servizi automatici fermi: ' + $(if ($fermi.Count) { $fermi -join ', ' } else { 'nessuno' }))
+    foreach ($e in @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; Level = 2; StartTime = (Get-Date).AddHours(-24) } -MaxEvents 8)) { Dato ('Errore di sistema ' + $e.TimeCreated.ToString('HH:mm') + ' ' + $e.ProviderName + ' id ' + $e.Id) }
+    foreach ($d in @(Get-PnpDevice -PresentOnly | Where-Object { $_.Status -eq 'Error' } | Select-Object -First 6)) { Dato ('Dispositivo in errore: ' + $d.FriendlyName) }
+}
+
+function Diagnosi([string]$tema, [bool]$mostra) {
+    $script:mostra = $mostra
+    $script:probl = New-Object Collections.Generic.List[string]
+    if ($tema -eq 'stampante') { DiagStampante } elseif ($tema -eq 'internet') { DiagInternet } else { DiagGenerale }
+    return @($script:probl)
+}
+
+# ---- Programma principale ----
+$richiesta = [string]$env:CHIEDI_TESTO
+Riga ('=== CHIEDI: "' + $richiesta + '" ===') 'Cyan'
+$temi = @()
+if ($richiesta -match 'stamp|printer|spooler|toner|inchiostro') { $temi += 'stampante' }
+if ($richiesta -match 'internet|rete|wifi|wi-fi|connession|dns|navig|ethernet|router|online') { $temi += 'internet' }
+if ($temi.Count -eq 0) { $temi = @('generale') }
+$online = ($env:HW_RETE -eq '1' -and $env:CHIEDI_KEY -and $env:CHIEDI_URL)
+
+$iniziali = 0
+$script:testo.Clear()
+foreach ($t in $temi) {
+    Riga ('--- Diagnosi: ' + $t) 'Cyan'
+    $p = @(Diagnosi $t $true)
+    $iniziali += $p.Count
+    foreach ($x in $p) { Riga ('PROBLEMA: ' + $x) 'Yellow' }
+}
+if ($iniziali -eq 0) { Riga 'Dalla diagnosi non risulta nessun guasto evidente.' }
+$tentataIA = $false
+if ($online) {
+    Riga 'Chiedo all IA un piano di riparazione...' 'Cyan'
+    $piano = ChiediIA $richiesta ($script:testo -join "`n")
+    if ($piano -and $piano.spiegazione) { $tentataIA = $true; EseguiPiano $piano }
+} elseif ($env:CHIEDI_KEY) {
+    Riga 'Senza internet: uso solo le ricette interne.' 'Yellow'
+} else {
+    Riga 'IA online non attiva in questa copia: uso le ricette interne.' 'Yellow'
+}
+
+foreach ($t in $temi) {
+    if ($t -eq 'generale') {
+        if (-not $tentataIA) { Riga 'Questa richiesta non ha ancora una ricetta interna e serve internet con la copia ufficiale per ragionarci: la diagnosi e nel rapporto.' 'Yellow'; $script:residui.Add('richiesta senza ricetta interna') }
+        continue
+    }
+    $r = @(Diagnosi $t $false)
+    if ($r.Count -gt 0) {
+        if ($tentataIA) { Riga 'Restano punti da sistemare: passo alle ricette interne.' 'Yellow' }
+        if ($t -eq 'stampante') { RiparaStampante } else { RiparaInternet }
+        $r = @(Diagnosi $t $false)
+    }
+    if ($r.Count -eq 0) { Riga ('Controllo finale ' + $t + ': tutto a posto.') 'Green' }
+    foreach ($x in $r) { Riga ('RESTA DA FARE A MANO: ' + $x) 'Yellow'; $script:residui.Add($x) }
+}
+if ($script:riavvio) { Riga 'Riavvia il PC per completare il ripristino della rete.' 'Yellow' }
+if (($temi -contains 'stampante') -and $script:residui.Count -eq 0 -and -not $auto) {
+    $vera = @(Get-CimInstance Win32_Printer | Where-Object { $_.Name -notmatch $Virtuali } | Sort-Object { -[int][bool]$_.Default })
+    if ($vera.Count -gt 0) {
+        $ris = Read-Host ('  Stampo una pagina di prova su "' + $vera[0].Name + '"? (S/N)')
+        if ($ris -match '^[sSyY]') { [void](Invoke-CimMethod -InputObject $vera[0] -MethodName PrintTestPage); Riga ('Pagina di prova inviata a ' + $vera[0].Name + ': se non esce, scrivimelo in chat con il rapporto.') }
+    }
+}
+Riga ('=== FINE: ' + $script:residui.Count + ' punti restano da fare a mano ===') 'Cyan'
+exit ([math]::Min($script:residui.Count, 200))
 #PS_ANALISI#
 # ANALISI COMPLETA RinascitaPC - sola lettura, non modifica nulla
 $ErrorActionPreference = 'SilentlyContinue'

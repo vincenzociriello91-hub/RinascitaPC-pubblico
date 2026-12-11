@@ -21,6 +21,7 @@ Scarica `RinascitaPC.bat`, fai doppio clic e rispondi Si alla richiesta di Windo
 13. Verifica (sola lettura)
 14. Ripara tutto: fa la verifica e sistema solo i punti che trova, riavvii compresi
 15. Analisi completa del PC, hardware e software (sola lettura)
+16. Chiedi: scrivi cosa non va ("la stampante non stampa", "internet non funziona") e lo script controlla e ripara da solo (con internet si fa aiutare da un assistente IA, senza usa ricette interne)
 
 I file personali non vengono mai toccati. Prima di ogni modifica viene creato un punto di ripristino. Alla fine trovi sul Desktop un rapporto con tutto quello che e' stato fatto.
 
