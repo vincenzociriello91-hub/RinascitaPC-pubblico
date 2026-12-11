@@ -1413,9 +1413,9 @@ $script:scelta = ''
 $script:finito = $false
 
 $wa = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
-$W = [Math]::Min(940, [int]($wa.Width * 0.94))
-$H = [Math]::Min(900, [int]($wa.Height * 0.94))
-$sc = [Math]::Max(0.7, [Math]::Min(1.0, $H / 860.0))
+$LARGH = [Math]::Min(940, [int]($wa.Width * 0.94))
+$ALTEZZA = [Math]::Min(900, [int]($wa.Height * 0.94))
+$sc = [Math]::Max(0.7, [Math]::Min(1.0, $ALTEZZA / 860.0))
 $bg = [Drawing.Color]::FromArgb(244, 247, 251)
 $blu = [Drawing.Color]::FromArgb(31, 94, 168)
 $verde = [Drawing.Color]::FromArgb(34, 139, 84)
@@ -1429,10 +1429,10 @@ function F([double]$pt, [bool]$bold = $false) {
     return (New-Object Drawing.Font('Segoe UI', [single]($pt * $sc), $st))
 }
 function NuovaFinestra([string]$titolo, [int]$h = 0) {
-    if ($h -le 0) { $h = $H }
+    if ($h -le 0) { $h = $ALTEZZA }
     $f = New-Object Windows.Forms.Form
     $f.Text = $titolo
-    $f.ClientSize = New-Object Drawing.Size($W, $h)
+    $f.ClientSize = New-Object Drawing.Size($LARGH, $h)
     $f.StartPosition = 'CenterScreen'
     $f.BackColor = $bg
     $f.Font = (F 12)
@@ -1613,7 +1613,7 @@ function Menu {
 }
 
 function SchermataLavoro([string]$nome = 'lavoro') {
-    $f = NuovaFinestra 'RinascitaPC' ([int]($H * 0.72))
+    $f = NuovaFinestra 'RinascitaPC' ([int]($ALTEZZA * 0.72))
     $f.TopMost = $true
     $f.ControlBox = $false
     $f.Add_FormClosing({ param($s, $e) if (-not $script:finito) { $e.Cancel = $true } })
