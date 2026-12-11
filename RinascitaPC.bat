@@ -1412,7 +1412,7 @@ function ClasseStadio([string]$s) {
         '^w32tm\s+/query\b' { return 'L' }
         '^w32tm\s+/resync$' { return 'M' }
         '^sfc\s+/verifyonly$' { return 'L' }
-        '^sfc\s+/scannow$' { return 'M' }
+        '^sfc\s+/scannow$' { return 'P' }
         '^chkdsk(\s+[a-z]:)?$' { return 'L' }
         '^chkdsk(\s+[a-z]:)?(\s+/(f|r|x|b|spotfix|offlinescanandfix))+$' { return 'P' }
         '^reg\s+query\b' { if ($low -match '\\(sam|security)\b') { return 'X:registro protetto' }; return 'L' }
@@ -1429,17 +1429,31 @@ function ClasseStadio([string]$s) {
             if ($low -notmatch '/online') { return 'X:DISM: solo /Online' }
             if ($low -match '/resetbase') { return 'X:DISM /ResetBase non ammesso' }
             if ($low -match '/(get-\w+|checkhealth|scanhealth)') { return 'L' }
-            if ($low -match '/(restorehealth|startcomponentcleanup)') { return 'M' }
+            if ($low -match '/(restorehealth|startcomponentcleanup)') { return 'P' }
             return 'X:DISM: opzione non ammessa'
         }
     }
     return ('X:comando non ammesso: ' + $t)
 }
 
+# Blocchi { ... } ammessi solo dentro Where-Object (e ForEach-Object { $_.Prop }): confronti semplici su $_.Proprieta, niente metodi, niente altro codice
+function BloccoOk([string]$b) {
+    $ph = [string][char]1
+    $x = [regex]::Replace($b, '''[^''$`]*''|"[^"$`]*"', $ph)
+    $x = [regex]::Replace($x, '\$_(\.\w+)*(?![\w(.])', $ph)
+    $x = [regex]::Replace($x, '(?i)\$(null|true|false)\b', $ph)
+    $x = [regex]::Replace($x, '(?i)\b\d+(\.\d+)?(kb|mb|gb)?\b', $ph)
+    $x = [regex]::Replace($x, '(?i)(?<![\w-])-(eq|ne|gt|lt|ge|le|like|notlike|match|notmatch|contains|notcontains|in|notin|and|or|not)\b', $ph)
+    $x = [regex]::Replace($x, '[()!]', ' ')
+    return (($x.Replace($ph, '')).Trim() -eq '')
+}
+
 # Livello del comando intero (la piu alta tra le fasi della pipeline) oppure X:motivo
 function Classifica([string]$c) {
     $c = $c.Trim()
     if ($c.Length -lt 3 -or $c.Length -gt 300) { return 'X:lunghezza non valida' }
+    $c = [regex]::Replace($c, '(?i)\b(?:where-object|where)\s*\{([^{}]*)\}', [Text.RegularExpressions.MatchEvaluator]{ param($m) if (BloccoOk $m.Groups[1].Value) { 'Where-Object -Property Name' } else { 'Where-Object {BAD}' } })
+    $c = [regex]::Replace($c, '(?i)\b(?:foreach-object|foreach)\s*\{\s*\$_\.(\w+)\s*\}', 'Select-Object -ExpandProperty $1')
     if ($c -match '[;&`{}<>\r\n$]') { return 'X:caratteri non ammessi' }
     $g = $c
     if ($c -match '(?i)^(test-netconnection|test-connection)\b') { $g = $c -ireplace '-ComputerName', '' }
@@ -1460,11 +1474,15 @@ if ($env:CHIEDI_TEST -eq '1') {
         @('L', 'ipconfig /all'), @('L', 'Test-NetConnection -ComputerName 1.1.1.1'), @('L', 'sfc /verifyonly'), @('L', 'netsh wlan show profiles'), @('L', 'powercfg /list'),
         @('L', 'Get-ChildItem %TEMP%'), @('L', 'Select-String -Path %WINDIR%\Logs\CBS\CBS.log -Pattern corrupt'), @('L', 'DISM /Online /Cleanup-Image /CheckHealth'),
         @('L', 'reg query HKLM\SOFTWARE\Microsoft'), @('L', 'chkdsk'), @('L', 'Get-ItemProperty HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run'), @('L', 'ping 8.8.8.8'),
+        @('L', 'Get-Service | Where-Object { $_.Status -eq ''Stopped'' } | Select-Object Name'), @('L', 'Get-Process | Where-Object {$_.WorkingSet -gt 100MB -and $_.Name -notlike ''*svc*''} | Sort-Object WorkingSet -Descending'),
+        @('L', 'Get-Service | ForEach-Object { $_.Name }'), @('M', 'Get-Service | Where-Object { $_.Name -like ''Audio*'' } | Restart-Service'),
+        @('X', 'Get-Process | Where-Object { $_.Kill() }'), @('X', 'Get-Service | Where-Object { Remove-Item C:\x }'), @('X', 'Get-Process | Where-Object { $_.Name -eq ''a'' ; calc }'),
+        @('X', 'Get-Service | Where-Object { $(calc) }'), @('X', 'Get-Process | Where-Object { $_.Name.ToString() -eq ''a'' }'), @('X', 'Get-Service | ForEach-Object { Remove-Item $_ }'), @('X', 'Get-Service | Where-Object { $_.Name -eq $env:X }'),
         @('M', 'Restart-Service Spooler'), @('M', 'ipconfig /flushdns'), @('M', 'netsh winsock reset'), @('M', 'Set-Service -Name Spooler -StartupType Automatic'),
-        @('M', 'Get-NetAdapter | Restart-NetAdapter'), @('M', 'pnputil /scan-devices'), @('M', 'sfc /scannow'), @('M', 'Remove-Item %TEMP%\* -Recurse -Force'),
+        @('M', 'Get-NetAdapter | Restart-NetAdapter'), @('M', 'pnputil /scan-devices'), @('P', 'sfc /scannow'), @('M', 'Remove-Item %TEMP%\* -Recurse -Force'),
         @('M', 'Remove-Item C:\Windows\SoftwareDistribution\Download\* -Recurse -Force'), @('M', 'Rename-Item -Path C:\Windows\SoftwareDistribution -NewName SoftwareDistribution.old'),
         @('M', 'powercfg /setactive 381b4222-f694-41f0-9685-ff5bb260df2e'), @('M', 'w32tm /resync'), @('M', 'Enable-PnpDevice -InstanceId USB\X'),
-        @('M', 'Set-DnsClientServerAddress -InterfaceIndex 3 -ServerAddresses 1.1.1.1,8.8.8.8'), @('M', 'Clear-DnsClientCache'), @('M', 'DISM /Online /Cleanup-Image /RestoreHealth'),
+        @('M', 'Set-DnsClientServerAddress -InterfaceIndex 3 -ServerAddresses 1.1.1.1,8.8.8.8'), @('M', 'Clear-DnsClientCache'), @('P', 'DISM /Online /Cleanup-Image /RestoreHealth'),
         @('P', 'Remove-Printer -Name X'), @('P', 'Disable-PnpDevice -InstanceId X'), @('P', 'Set-Service -Name X -StartupType Disabled'), @('P', 'Stop-Process -Name notepad'),
         @('P', 'Remove-Item C:\Temp\vecchio -Recurse'), @('P', 'Remove-ItemProperty -Path HKCU:\Software\Microsoft\Windows\CurrentVersion\Run -Name Foo'), @('P', 'chkdsk C: /f'), @('P', 'netsh wlan delete profile name=x'),
         @('X', 'Remove-Item C:\Users\Mario\Documents -Recurse'), @('X', 'Remove-Item C:\ -Recurse'), @('X', 'Remove-Item C:\Windows\System32 -Recurse'), @('X', 'Remove-Item ..\..\x'),
