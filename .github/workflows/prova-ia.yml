@@ -1,0 +1,33 @@
+# Prova del servizio IA reale (copia di prova con chiave finta) dalla macchina Windows di GitHub.
+name: Prova IA reale
+on:
+  push:
+    branches: [test-ia]
+  workflow_dispatch:
+jobs:
+  prova:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Chiedi all IA vera
+        shell: powershell
+        run: |
+          $t = [IO.File]::ReadAllText("$PWD\RinascitaPC.bat")
+          $p = $t -split ('#PS' + '_CHIEDI#'), 2
+          $q = $p[1] -split ('#PS' + '_ANALISI#'), 2
+          [IO.File]::WriteAllText("$PWD\chiedi.ps1", $q[0], (New-Object Text.UTF8Encoding($true)))
+          New-Item -ItemType Directory -Force out | Out-Null
+          $env:OUT = "$PWD\out"; $env:CHIEDI_AUTO = '1'; $env:HW_RETE = '1'
+          $env:CHIEDI_URL = 'https://rinascita-ia-prova.vincenzociriello91.workers.dev/chiedi'
+          $env:CHIEDI_KEY = 'chiave-prova-ci'
+          foreach ($r in 'la stampante non stampa', 'internet non funziona', 'il pc e lentissimo') {
+            $env:CHIEDI_TESTO = $r
+            powershell -NoProfile -ExecutionPolicy Bypass -File chiedi.ps1
+            "codice di uscita: $LASTEXITCODE"
+          }
+          $t = (Get-Content out\chiedi.txt -Raw); if ($t.Length -gt 8000) { $t = $t.Substring(0, 8000) }
+          $t = $t -replace '%', '%25' -replace "`r", '%0D' -replace "`n", '%0A'
+          Write-Host "::notice title=IA reale::$t"
+          $w = Invoke-WebRequest -Uri 'https://rinascita-ia-prova.vincenzociriello91.workers.dev/chiedi' -Method Post -Body '{}' -ContentType 'application/json' -UseBasicParsing -ErrorAction SilentlyContinue
+          Write-Host "::notice title=senza chiave::stato $($w.StatusCode)"
