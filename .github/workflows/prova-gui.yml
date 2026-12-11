@@ -1,0 +1,45 @@
+# Prova della finestra semplice (4.6): sintassi, schermate salvate come immagini nel ramo gui-shots.
+name: Prova GUI
+on:
+  push:
+    branches: [gui-semplice]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  prova:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Estrai il blocco GUI e controlla la sintassi
+        shell: powershell
+        run: |
+          $t = [IO.File]::ReadAllText("$PWD\RinascitaPC.bat")
+          $p = $t -split ('#PS' + '_GUI#'), 2
+          $q = $p[1] -split ('#PS' + '_CHIEDI#'), 2
+          [IO.File]::WriteAllText("$PWD\gui.ps1", $q[0], (New-Object Text.UTF8Encoding($true)))
+          $err = $null; $tok = $null
+          [void][Management.Automation.Language.Parser]::ParseFile("$PWD\gui.ps1", [ref]$tok, [ref]$err)
+          if ($err) { $err | ForEach-Object { "riga $($_.Extent.StartLineNumber): $($_.Message)" }; throw 'Errori di sintassi' }
+          "Sintassi OK, righe: $((Get-Content gui.ps1).Count)"
+      - name: Schermate
+        shell: powershell
+        run: |
+          New-Item -ItemType Directory -Force shots | Out-Null
+          $env:OUT = "$PWD\shots"
+          $env:GUI_SHOT = "$PWD\shots\s"
+          powershell -NoProfile -ExecutionPolicy Bypass -STA -File gui.ps1 schermate 2>&1 | Out-String
+          Get-ChildItem shots | Select-Object Name, Length | Format-Table | Out-String
+      - name: Pubblica le immagini
+        shell: bash
+        run: |
+          git config user.name Claude
+          git config user.email noreply@anthropic.com
+          mkdir ../out && cp shots/*.png ../out/
+          git checkout --orphan gui-shots
+          git read-tree --empty
+          cp ../out/*.png .
+          git add -f *.png
+          git commit -qm "schermate GUI"
+          git push -f origin gui-shots

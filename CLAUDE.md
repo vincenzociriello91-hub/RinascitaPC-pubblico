@@ -1,7 +1,7 @@
 # RinascitaPC — istruzioni per Claude
 
 Script batch (`RinascitaPC.bat`) per ottimizzare il PC Windows 11 di Vincenzo; funziona anche su Windows 10. Scrivi sempre in italiano, messaggi brevi e chiari.
-Versione attuale: 4.5 del 11-12-2026 (variabile `VERSIONE` in testa allo script). Il file usa fine riga CRLF e solo caratteri ASCII: mantienili.
+Versione attuale: 4.6 del 11-12-2026 (variabile `VERSIONE` in testa allo script). Il file usa fine riga CRLF e solo caratteri ASCII: mantienili.
 
 ## Repository pubblico
 - Questo repository e' pubblico (dal 18-11-2026): le prove su Windows di GitHub Actions sono gratis. Il vecchio repository privato `RinascitaPC` resta come archivio.
@@ -24,6 +24,9 @@ Versione attuale: 4.5 del 11-12-2026 (variabile `VERSIONE` in testa allo script)
 - La web app legge da `Il mio Drive > RinascitaPC > aggiornamenti`. Per pubblicare una versione: POST alla web app (indirizzo in `RAPPORTO_URL` nello script) con `a=pubblica`, `v=X.Y`, `f=<contenuto del .bat>` e `k=` la chiave che sta solo nel file Drive `RinascitaPC/aggiornamenti/chiave_pubblicazione.txt`. Mai scrivere la chiave nel repository, nello script o nei messaggi.
 - Con curl usa `-L` senza `--post302`: il POST pubblica, il reindirizzamento va seguito in GET.
 - Dopo la pubblicazione controlla che `?a=info` restituisca la nuova versione e che l'impronta SHA256 del file `?a=file` coincida.
+
+## Finestra semplice (4.6)
+- Senza argomenti parte una finestra con pulsanti grandi (per persone anziane): stampante, internet, audio, PC lento, "scrivo con parole mie", sistemazione completa. Il blocco PowerShell sta tra `#PS_GUI#` e `#PS_CHIEDI#` (estratto in `%OUT%\gui.ps1`); il batch fa il lavoro vero con le funzioni di sempre (`:chiedi_esegui` in CHIEDI_AUTO, `:gui_completo`), scambia i dati con la finestra tramite file in `%OUT%` (`scelta.txt`, `testo.txt`, `fine.flag`, `esito_gui.txt`, `gui_ok.txt`). Con l argomento `tecnico` (pulsante "Modalita tecnico") si apre il menu a testo 1-16. Se la finestra non parte, ripiega sul menu a testo. Prova delle schermate: `GUI_SHOT=prefisso` con `gui.ps1 schermate` salva i PNG.
 
 ## Prove
 - `.github/workflows/prova-windows.yml` prova lo script su una vera macchina Windows di GitHub (autoaggiornamento, opzioni 13 e 15, modalità completa). Parte con un push sul ramo `test-vm` o a mano da Actions.

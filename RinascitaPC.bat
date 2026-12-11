@@ -33,7 +33,7 @@ setlocal EnableExtensions
 :: Se lo script parte da PowerShell 7 (es. Terminale di Windows), PSModulePath punta ai suoi
 :: moduli e il PowerShell 5.1 usato qui non trova i comandi: vuota, 5.1 rimette i suoi percorsi.
 set "PSModulePath="
-set "VERSIONE=4.5 del 11-12-2026"
+set "VERSIONE=4.6 del 11-12-2026"
 :: Invio del rapporto via internet, per i PC senza Google Drive per desktop.
 :: RAPPORTO_URL = indirizzo della web app RinascitaPC_ricevitore.gs (vuoto = invio via internet spento)
 set "RAPPORTO_URL=https://script.google.com/macros/s/AKfycbz5eZc7TlzV4RdVIGaoaqr5JZH05P6geqzIIAsYAzhdZAgcLLznEGbgZiFGv1hmQeRf/exec"
@@ -63,7 +63,10 @@ if errorlevel 1 (
     exit /b
 )
 set "ARG1=%~1"
-if /i not "%ARG1%"=="ripara" if /i not "%ARG1%"=="verifica" set "ARG1="
+if /i not "%ARG1%"=="ripara" if /i not "%ARG1%"=="verifica" if /i not "%ARG1%"=="tecnico" set "ARG1="
+:: Senza argomenti parte la finestra semplice (pulsanti grandi); con "tecnico" il menu a testo di sempre.
+set "SEMPLICE=1"
+if defined ARG1 set "SEMPLICE="
 set "SELF=%~f0"
 set "SELFDIR=%~dp0"
 cd /d "%~dp0"
@@ -107,6 +110,7 @@ call :analisi
 call :misure
 if /i "%ARG1%"=="ripara" goto ripara_tutto_fase2
 if /i "%ARG1%"=="verifica" goto verifica_dopo_ripara
+if defined SEMPLICE goto gui
 
 :menu
 cls
@@ -180,9 +184,97 @@ goto menu
 
 :esci
 call :rapporto
-if exist "%REPORT%" start "" explorer /select,"%REPORT%"
+if exist "%REPORT%" if not defined SEMPLICE start "" explorer /select,"%REPORT%"
 endlocal
 exit /b 0
+
+
+:: ==========================================================================
+:: Finestra semplice (4.6): pulsanti grandi per chi non ama il prompt dei comandi.
+:: Lo script PowerShell della finestra sta in fondo al file, prima del blocco CHIEDI; il batch fa il lavoro vero.
+:gui
+set "GUIPS=%OUT%\gui.ps1"
+powershell -NoProfile -Command "$t=[IO.File]::ReadAllText($env:SELF); $p=($t -split ('#PS' + '_GUI#'),2); if($p.Count -lt 2){ exit 1 }; $q=($p[1] -split ('#PS' + '_CHIEDI#'),2); [IO.File]::WriteAllText($env:GUIPS, $q[0], (New-Object Text.UTF8Encoding($true)))"
+if errorlevel 1 goto gui_non_parte
+:gui_menu
+cls
+echo.
+echo   RinascitaPC %VERSIONE%
+echo   Guarda la finestra sullo schermo: scegli il pulsante giusto.
+del "%OUT%\scelta.txt" "%OUT%\gui_ok.txt" "%OUT%\fine.flag" "%OUT%\esito_gui.txt" >nul 2>&1
+powershell -NoProfile -ExecutionPolicy Bypass -STA -File "%GUIPS%" menu
+if not exist "%OUT%\gui_ok.txt" goto gui_non_parte
+set "GSCELTA="
+if exist "%OUT%\scelta.txt" set /p GSCELTA=<"%OUT%\scelta.txt"
+if not defined GSCELTA goto esci
+if "%GSCELTA%"=="esci" goto esci
+if "%GSCELTA%"=="tecnico" (set "SEMPLICE=" & goto menu)
+call :gui_lavoro
+if "%GFINE%"=="esci" goto esci
+goto gui_menu
+
+:gui_non_parte
+echo.
+echo   La finestra non si apre su questo PC: uso il menu a testo.
+set "SEMPLICE="
+goto menu
+
+:gui_lavoro
+call :esito_reset
+set "ANNULLA="
+set "CHIEDI_AUTO=1"
+set "CHIEDI_FILE="
+set "CHIEDI_TESTO="
+if "%GSCELTA%"=="stampante" set "CHIEDI_TESTO=la stampante non stampa"
+if "%GSCELTA%"=="internet" set "CHIEDI_TESTO=internet non funziona"
+if "%GSCELTA%"=="audio" set "CHIEDI_TESTO=non sento l audio"
+if "%GSCELTA%"=="lento" set "CHIEDI_TESTO=il pc e lento"
+if "%GSCELTA%"=="testo" set "CHIEDI_FILE=%OUT%\testo.txt"
+if exist "%OUT%\chiedi.txt" ren "%OUT%\chiedi.txt" "chiedi_prec_%RANDOM%.txt" >nul 2>&1
+start "" /min powershell -NoProfile -ExecutionPolicy Bypass -STA -WindowStyle Hidden -File "%GUIPS%" lavoro
+if "%GSCELTA%"=="completo" (call :gui_completo) else (call :con_ripristino chiedi_esegui)
+set "GSTATO=OK"
+if not "%N_ATT%"=="0" set "GSTATO=ATT"
+if defined ANNULLA set "GSTATO=ATT"
+set "CHIEDI_AUTO="
+call :rapporto >nul 2>&1
+call :gui_esito
+type nul > "%OUT%\fine.flag"
+timeout /t 2 /nobreak >nul
+del "%OUT%\scelta.txt" >nul 2>&1
+powershell -NoProfile -ExecutionPolicy Bypass -STA -File "%GUIPS%" risultato
+set "GFINE="
+if exist "%OUT%\scelta.txt" set /p GFINE=<"%OUT%\scelta.txt"
+if not defined GFINE set "GFINE=esci"
+del "%OUT%\fine.flag" >nul 2>&1
+exit /b
+
+:gui_completo
+set "MODO=TUTTO"
+call :log "=== AVVIO SISTEMAZIONE COMPLETA (finestra semplice) su %HW_NOME% ==="
+call :ripristino
+if defined ANNULLA (set "MODO=" & exit /b)
+call :bloatware
+call :pulizia
+call :ripara
+call :aggiorna
+call :installa
+call :prestazioni
+call :raffreddamento
+call :dischi
+call :diagnostica
+call :log "=== SISTEMAZIONE COMPLETATA ==="
+set "MODO="
+call :esito_riepilogo
+exit /b
+
+:: Scrive OUT\esito_gui.txt: riga 1 = OK o ATT, poi le cose rimaste da fare a mano, in parole semplici
+:gui_esito
+set "GRESTA="
+if "%GSCELTA%"=="completo" set "GRESTA=Riavvia il computer per completare le modifiche."
+if defined ANNULLA set "GRESTA=Non sono riuscito a creare il punto di ripristino: per sicurezza non ho cambiato nulla. Chiedi aiuto a chi ti assiste."
+powershell -NoProfile -Command "$o=New-Object Collections.Generic.List[string]; $o.Add($env:GSTATO); if($env:GRESTA){ $o.Add($env:GRESTA) }; $p=Join-Path $env:OUT 'chiedi.txt'; if(Test-Path -LiteralPath $p){ foreach($l in Get-Content -LiteralPath $p -Encoding UTF8){ if($l -match '\] (RESTA DA FARE A MANO|DA FARE A MANO \(IA\)): (.*)$'){ $x=$Matches[2].Trim(); if($x -and $x -notmatch '[{}]|\\\\|HKLM|HKCU' -and -not $o.Contains($x)){ $o.Add($x) } } } }; if($env:GSCELTA -eq 'completo' -and $env:N_ATT -ne '0'){ $o.Add('Alcuni passaggi non sono riusciti: mostra il rapporto sul Desktop a chi ti assiste.') }; [IO.File]::WriteAllLines((Join-Path $env:OUT 'esito_gui.txt'), $o, (New-Object Text.UTF8Encoding($false)))"
+exit /b
 
 :: ==========================================================================
 :tutto
@@ -367,8 +459,8 @@ for /f "usebackq tokens=1 delims=|" %%v in ("%UPDINFO%") do set "UPDVER=%%v"
 echo.
 echo  E' disponibile RinascitaPC %UPDVER%. Tu stai usando la %VERSIONE%.
 echo  La versione attuale resta salvata come copia di sicurezza accanto allo script.
-choice /c SN /t 20 /d N /m "  Aggiornare ora (No automatico tra 20 s)"
-if errorlevel 2 exit /b
+if not defined SEMPLICE choice /c SN /t 20 /d N /m "  Aggiornare ora (No automatico tra 20 s)"
+if not defined SEMPLICE if errorlevel 2 exit /b
 powershell -NoProfile -Command "$ProgressPreference='SilentlyContinue'; try { [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; $i=(Get-Content -LiteralPath $env:UPDINFO -TotalCount 1).Split('|'); $c=(Invoke-WebRequest -Uri ($env:RAPPORTO_URL + '?a=file') -UseBasicParsing -TimeoutSec 60 -ErrorAction Stop).Content; if($c -is [byte[]]){ $c=[Text.Encoding]::UTF8.GetString($c) }; [IO.File]::WriteAllText($env:UPDNEW, [string]$c, [Text.Encoding]::ASCII); if((Get-FileHash -LiteralPath $env:UPDNEW -Algorithm SHA256).Hash -ne $i[1]){ exit 2 }; $t=[IO.File]::ReadAllText($env:UPDNEW); if(-not $t.StartsWith('@echo off') -or -not $t.Contains('set ' + [char]34 + 'VERSIONE=' + $i[0] + ' ')){ exit 2 }; Copy-Item -LiteralPath $env:SELF -Destination ($env:SELF -replace '\.bat$','_precedente.bat') -Force -ErrorAction Stop; exit 0 } catch { Write-Host ('  Dettaglio: ' + $_.Exception.Message); exit 3 }"
 set "RC=%errorlevel%"
 if "%RC%"=="2" (echo   Download non integro: aggiornamento annullato, continuo con la versione attuale.& exit /b)
@@ -458,8 +550,8 @@ if defined HW_ALTROUTENTE call :logfile "Impostazioni personali applicate all'ut
 if not "%HW_RETE%"=="1" (
     echo.
     echo   Internet non disponibile: senza connessione salto aggiornamenti, driver e nuove app.
-    choice /c RC /m "  [R]iprova dopo esserti collegato oppure [C]ontinua senza internet"
-    if not errorlevel 2 goto analisi
+    if not defined SEMPLICE choice /c RC /m "  [R]iprova dopo esserti collegato oppure [C]ontinua senza internet"
+    if not defined SEMPLICE if not errorlevel 2 goto analisi
 )
 exit /b
 
@@ -1301,6 +1393,352 @@ if "%RC%"=="0" (call :esito "Chiedi" OK "fatto, nessun punto residuo") else (cal
 exit /b
 
 :: Da qui in giu' ci sono solo gli script PowerShell delle opzioni 16 e 15: il batch non arriva mai qui.
+#PS_GUI#
+# GUI RinascitaPC 4.6 - finestra semplice con pulsanti grandi, per chi non ama il prompt dei comandi.
+# Modi: menu (scelta dell utente), lavoro (finestra di attesa), risultato (esito in parole semplici), schermate (prova).
+# Il batch legge OUT\scelta.txt (e OUT\testo.txt) e fa il lavoro vero con le stesse funzioni dell opzione 16 e della modalita completa.
+param([string]$modo = 'menu')
+$ErrorActionPreference = 'SilentlyContinue'
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+[System.Windows.Forms.Application]::EnableVisualStyles()
+function T([string]$s) { return [regex]::Unescape($s) }
+$cartella = $env:OUT
+if (-not $cartella) { $cartella = [IO.Path]::GetTempPath() }
+$fScelta = Join-Path $cartella 'scelta.txt'
+$fTesto = Join-Path $cartella 'testo.txt'
+$fFine = Join-Path $cartella 'fine.flag'
+$fEsito = Join-Path $cartella 'esito_gui.txt'
+$script:scelta = ''
+$script:finito = $false
+
+$wa = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+$W = [Math]::Min(940, [int]($wa.Width * 0.94))
+$H = [Math]::Min(900, [int]($wa.Height * 0.94))
+$sc = [Math]::Max(0.7, [Math]::Min(1.0, $H / 860.0))
+$bg = [Drawing.Color]::FromArgb(244, 247, 251)
+$blu = [Drawing.Color]::FromArgb(31, 94, 168)
+$verde = [Drawing.Color]::FromArgb(34, 139, 84)
+$arancio = [Drawing.Color]::FromArgb(204, 112, 20)
+$grigio = [Drawing.Color]::FromArgb(110, 118, 128)
+$scuro = [Drawing.Color]::FromArgb(32, 41, 56)
+
+function F([double]$pt, [bool]$bold = $false) {
+    $st = [Drawing.FontStyle]::Regular
+    if ($bold) { $st = [Drawing.FontStyle]::Bold }
+    return (New-Object Drawing.Font('Segoe UI', [single]($pt * $sc), $st))
+}
+function NuovaFinestra([string]$titolo, [int]$h = 0) {
+    if ($h -le 0) { $h = $H }
+    $f = New-Object Windows.Forms.Form
+    $f.Text = $titolo
+    $f.ClientSize = New-Object Drawing.Size($W, $h)
+    $f.StartPosition = 'CenterScreen'
+    $f.BackColor = $bg
+    $f.Font = (F 12)
+    $f.MaximizeBox = $false
+    $f.MinimizeBox = $false
+    $f.FormBorderStyle = 'FixedDialog'
+    return $f
+}
+function Etichetta([string]$testo, [double]$pt, $colore, [bool]$bold = $false, [string]$allinea = 'MiddleCenter') {
+    $l = New-Object Windows.Forms.Label
+    $l.Text = $testo
+    $l.Dock = 'Fill'
+    $l.Font = (F $pt $bold)
+    $l.ForeColor = $colore
+    $l.TextAlign = $allinea
+    return $l
+}
+function Pulsante([string]$testo, $colore, [double]$pt = 18) {
+    $b = New-Object Windows.Forms.Button
+    $b.Text = $testo
+    $b.Dock = 'Fill'
+    $b.Margin = New-Object Windows.Forms.Padding(0, 0, 0, 10)
+    $b.FlatStyle = 'Flat'
+    $b.FlatAppearance.BorderSize = 0
+    $b.BackColor = $colore
+    $b.ForeColor = [Drawing.Color]::White
+    $b.Font = (F $pt $true)
+    $b.Cursor = [Windows.Forms.Cursors]::Hand
+    return $b
+}
+function Griglia([int]$righe) {
+    $t = New-Object Windows.Forms.TableLayoutPanel
+    $t.Dock = 'Fill'
+    $t.Padding = New-Object Windows.Forms.Padding(30, 20, 30, 15)
+    $t.ColumnCount = 1
+    $t.RowCount = $righe
+    [void]$t.ColumnStyles.Add((New-Object Windows.Forms.ColumnStyle('Percent', 100)))
+    return $t
+}
+function Riga([object]$t, [double]$perc) { [void]$t.RowStyles.Add((New-Object Windows.Forms.RowStyle('Percent', $perc))) }
+
+# Mostra la finestra; in prova (GUI_SHOT) salva una fotografia e la chiude da sola
+function Mostra($f, [string]$nome) {
+    if ($env:GUI_SHOT) {
+        $global:GuiNome = $nome
+        $global:GuiForm = $f
+        $f.Add_Shown({
+            $global:GuiTimer = New-Object Windows.Forms.Timer
+            $global:GuiTimer.Interval = 900
+            $global:GuiTimer.Add_Tick({
+                $global:GuiTimer.Stop()
+                $fm = $global:GuiForm
+                try {
+                    $bmp = New-Object Drawing.Bitmap($fm.Width, $fm.Height)
+                    $fm.DrawToBitmap($bmp, (New-Object Drawing.Rectangle(0, 0, $fm.Width, $fm.Height)))
+                    $bmp.Save($env:GUI_SHOT + '_' + $global:GuiNome + '.png', [Drawing.Imaging.ImageFormat]::Png)
+                    $bmp.Dispose()
+                } catch {}
+                $script:finito = $true
+                $fm.Close()
+            })
+            $global:GuiTimer.Start()
+        })
+    }
+    [void]$f.ShowDialog()
+}
+
+function Conferma([string]$titolo, [string]$testo, [string]$okTesto, [string]$nome = 'conferma') {
+    $f = NuovaFinestra 'RinascitaPC'
+    $t = Griglia 4
+    Riga $t 16; Riga $t 54; Riga $t 15; Riga $t 15
+    $t.Controls.Add((Etichetta $titolo 24 $blu $true), 0, 0)
+    $t.Controls.Add((Etichetta $testo 17 $scuro $false 'MiddleLeft'), 0, 1)
+    $ok = Pulsante $okTesto $verde 20
+    $no = Pulsante (T 'Indietro') $grigio 16
+    $script:risp = 'no'
+    $ok.Add_Click({ param($s, $e) $script:risp = 'si'; $script:finito = $true; $s.FindForm().Close() })
+    $no.Add_Click({ param($s, $e) $script:risp = 'no'; $script:finito = $true; $s.FindForm().Close() })
+    $t.Controls.Add($ok, 0, 2)
+    $t.Controls.Add($no, 0, 3)
+    $f.Controls.Add($t)
+    Mostra $f $nome
+    return ($script:risp -eq 'si')
+}
+
+function ChiediTesto([string]$nome = 'testo') {
+    $f = NuovaFinestra 'RinascitaPC'
+    $t = Griglia 5
+    Riga $t 14; Riga $t 34; Riga $t 14; Riga $t 19; Riga $t 19
+    $t.Controls.Add((Etichetta (T 'Scrivi qui che problema hai, con parole tue') 20 $blu $true), 0, 0)
+    $box = New-Object Windows.Forms.TextBox
+    $box.Multiline = $true
+    $box.Dock = 'Fill'
+    $box.Font = (F 20)
+    $box.MaxLength = 400
+    $box.Margin = New-Object Windows.Forms.Padding(0, 0, 0, 10)
+    $t.Controls.Add($box, 0, 1)
+    $t.Controls.Add((Etichetta (T 'Per esempio: il mouse non funziona, il Wi-Fi si disconnette, il programma non si apre') 13 $grigio $false 'MiddleLeft'), 0, 2)
+    $ok = Pulsante (T 'Cerca e sistema') $verde 20
+    $no = Pulsante (T 'Indietro') $grigio 16
+    $script:testoScritto = $null
+    $ok.Add_Click({ param($s, $e)
+        $x = $box.Text.Trim()
+        if ($x.Length -lt 3) { [void][Windows.Forms.MessageBox]::Show((T 'Scrivi almeno qualche parola, per favore.'), 'RinascitaPC'); return }
+        $script:testoScritto = $x; $script:finito = $true; $s.FindForm().Close() })
+    $no.Add_Click({ param($s, $e) $script:testoScritto = $null; $script:finito = $true; $s.FindForm().Close() })
+    $t.Controls.Add($ok, 0, 3)
+    $t.Controls.Add($no, 0, 4)
+    $f.Controls.Add($t)
+    $f.Add_Shown({ $box.Focus() })
+    if ($env:GUI_SHOT) { $box.Text = T 'La stampante non stampa le pagine a colori' }
+    Mostra $f $nome
+    return $script:testoScritto
+}
+
+$voci = @(
+    @{ id = 'testo'; t = 'Ho un problema: lo scrivo con parole mie'; c = $blu },
+    @{ id = 'stampante'; t = 'La stampante non stampa'; c = $verde },
+    @{ id = 'internet'; t = 'Internet non funziona'; c = $verde },
+    @{ id = 'audio'; t = 'Non sento l\u2019audio'; c = $verde },
+    @{ id = 'lento'; t = 'Il computer \u00e8 lento'; c = $verde },
+    @{ id = 'completo'; t = 'Sistemazione completa (dura circa un\u2019ora)'; c = $arancio }
+)
+$frasi = @{
+    stampante = 'Controllo la stampante e provo a sistemarla da solo.';
+    internet = 'Controllo la connessione a internet e provo a sistemarla da solo.';
+    audio = 'Controllo l\u2019audio (casse, cuffie, volume) e provo a sistemarlo da solo.';
+    lento = 'Controllo cosa rallenta il computer e provo a velocizzarlo.';
+    testo = 'Capisco il problema e provo a sistemarlo da solo.'
+}
+$sicuro = '\n\nPrima creo un punto di ripristino: cos\u00ec si pu\u00f2 sempre tornare indietro. I tuoi file personali non vengono toccati.'
+$testoCompleto = 'La sistemazione completa pulisce e ripara il computer. Dura da 30 a 90 minuti.\n\nPrima di iniziare:\n   \u2022 collega il caricabatterie\n   \u2022 salva e chiudi i documenti aperti\n   \u2022 non spegnere il computer\n\nI tuoi file personali non vengono toccati.'
+
+function Menu {
+    $f = NuovaFinestra 'RinascitaPC'
+    $t = Griglia 9
+    Riga $t 11; Riga $t 7
+    foreach ($v in $voci) { Riga $t 11.5 }
+    Riga $t 12
+    $t.Controls.Add((Etichetta 'RinascitaPC' 30 $blu $true), 0, 0)
+    $t.Controls.Add((Etichetta (T 'Che problema ha il computer? Premi il pulsante giusto.') 16 $scuro), 0, 1)
+    $riga = 2
+    foreach ($v in $voci) {
+        $b = Pulsante (T $v.t) $v.c 19
+        $b.Tag = $v.id
+        $b.Add_Click({ param($s, $e) $script:scelta = [string]$s.Tag; $script:finito = $true; $s.FindForm().Close() })
+        $t.Controls.Add($b, 0, $riga)
+        $riga++
+    }
+    $p = New-Object Windows.Forms.Panel
+    $p.Dock = 'Fill'
+    $bt = New-Object Windows.Forms.Button
+    $bt.Text = T 'Modalit\u00e0 tecnico'
+    $bt.Tag = 'tecnico'
+    $be = New-Object Windows.Forms.Button
+    $be.Text = 'Esci'
+    $be.Tag = 'esci'
+    foreach ($x in @($bt, $be)) {
+        $x.Dock = 'Left'
+        $x.Width = 230
+        $x.FlatStyle = 'Flat'
+        $x.FlatAppearance.BorderColor = $grigio
+        $x.ForeColor = $grigio
+        $x.BackColor = $bg
+        $x.Font = (F 12)
+        $x.Add_Click({ param($s, $e) $script:scelta = [string]$s.Tag; $script:finito = $true; $s.FindForm().Close() })
+    }
+    $be.Dock = 'Right'
+    $be.Width = 150
+    $p.Controls.Add($bt)
+    $p.Controls.Add($be)
+    $t.Controls.Add($p, 0, 8)
+    $f.Controls.Add($t)
+    Mostra $f 'menu'
+    $r = $script:scelta
+    $script:scelta = ''
+    return $r
+}
+
+function SchermataLavoro([string]$nome = 'lavoro') {
+    $f = NuovaFinestra 'RinascitaPC' ([int]($H * 0.72))
+    $f.TopMost = $true
+    $f.ControlBox = $false
+    $f.Add_FormClosing({ param($s, $e) if (-not $script:finito) { $e.Cancel = $true } })
+    $t = Griglia 5
+    Riga $t 24; Riga $t 26; Riga $t 12; Riga $t 22; Riga $t 16
+    $t.Controls.Add((Etichetta (T 'Sto lavorando sul tuo computer') 26 $blu $true), 0, 0)
+    $t.Controls.Add((Etichetta (T "Non spegnere il computer e non chiudere questa finestra.`nPu\u00f2 volerci qualche minuto.") 17 $scuro), 0, 1)
+    $pb = New-Object Windows.Forms.ProgressBar
+    $pb.Style = 'Marquee'
+    $pb.MarqueeAnimationSpeed = 30
+    $pb.Dock = 'Fill'
+    $pb.Margin = New-Object Windows.Forms.Padding(10, 12, 10, 12)
+    $t.Controls.Add($pb, 0, 2)
+    $det = Etichetta '' 14 $grigio
+    $tem = Etichetta '' 13 $grigio
+    $t.Controls.Add($det, 0, 3)
+    $t.Controls.Add($tem, 0, 4)
+    $f.Controls.Add($t)
+    $inizio = Get-Date
+    $pp = 0
+    try { $pp = (Get-CimInstance Win32_Process -Filter ('ProcessId=' + $PID)).ParentProcessId } catch {}
+    $tm = New-Object Windows.Forms.Timer
+    $tm.Interval = 1000
+    $tm.Add_Tick({
+        $el = (Get-Date) - $inizio
+        $tem.Text = (T 'Tempo trascorso: ') + ('{0:00}:{1:00}' -f [int][Math]::Floor($el.TotalMinutes), $el.Seconds)
+        $ult = ''
+        foreach ($nf in @('chiedi.txt', 'registro.txt')) {
+            $p = Join-Path $cartella $nf
+            if (-not (Test-Path -LiteralPath $p)) { continue }
+            try {
+                $fs = [IO.File]::Open($p, 'Open', 'Read', 'ReadWrite')
+                $sr = New-Object IO.StreamReader($fs)
+                $righe = $sr.ReadToEnd() -split "`r?`n"
+                $sr.Close()
+                if ($nf -eq 'chiedi.txt') { $m = @($righe | Where-Object { $_ -match '\] IA: ' }); if ($m.Count) { $ult = ($m[-1] -replace '^.*\] IA: ', '') } }
+                else { $m = @($righe | Where-Object { $_ -match '### ' }); if ($m.Count -and -not $ult) { $ult = (T 'Sto facendo: ') + ($m[-1] -replace '^.*### ', '').ToLower() } }
+            } catch {}
+        }
+        if ($ult.Length -gt 220) { $ult = $ult.Substring(0, 220) + '...' }
+        $det.Text = $ult
+        $genitoreMorto = ($pp -gt 0 -and -not (Get-Process -Id $pp -ErrorAction SilentlyContinue))
+        if ((Test-Path -LiteralPath $fFine) -or $genitoreMorto -or ($el.TotalHours -gt 4)) { $tm.Stop(); $script:finito = $true; $f.Close() }
+    })
+    $tm.Start()
+    if ($env:GUI_SHOT) { $det.Text = T 'Controllo i servizi di stampa e la coda dei documenti'; $tem.Text = T 'Tempo trascorso: 01:23' }
+    Mostra $f $nome
+}
+
+function SchermataRisultato([string]$stato, [string[]]$resta, [string]$nome = 'risultato') {
+    $f = NuovaFinestra 'RinascitaPC'
+    $t = Griglia 5
+    Riga $t 22; Riga $t 12; Riga $t 34; Riga $t 16; Riga $t 16
+    $ok = ($stato -eq 'OK')
+    $col = $arancio
+    $tit = T 'Ho fatto quello che potevo'
+    if ($ok) { $col = $verde; $tit = T 'Fatto! Il computer \u00e8 stato controllato' }
+    $t.Controls.Add((Etichetta $tit 26 $col $true), 0, 0)
+    $sub = T 'Se il problema c\u2019\u00e8 ancora, riprova o chiedi aiuto a chi ti assiste.'
+    if (-not $ok) { $sub = T 'Questa parte va fatta a mano:' }
+    $t.Controls.Add((Etichetta $sub 16 $scuro), 0, 1)
+    $elenco = ''
+    foreach ($r in @($resta | Select-Object -First 6)) { if ($r) { $elenco += ([string][char]0x2022 + ' ' + $r + "`r`n`r`n") } }
+    if (-not $elenco) { $elenco = T 'Non ho trovato altro da sistemare.' }
+    $lb = Etichetta $elenco 16 $scuro $false 'TopLeft'
+    $t.Controls.Add($lb, 0, 2)
+    $b1 = Pulsante (T 'Torna al menu') $blu 18
+    $b2 = Pulsante 'Chiudi' $grigio 16
+    $b1.Tag = 'menu'; $b2.Tag = 'esci'
+    foreach ($x in @($b1, $b2)) { $x.Add_Click({ param($s, $e) $script:scelta = [string]$s.Tag; $script:finito = $true; $s.FindForm().Close() }) }
+    $t.Controls.Add($b1, 0, 3)
+    $t.Controls.Add($b2, 0, 4)
+    $f.Controls.Add($t)
+    Mostra $f $nome
+    $r = $script:scelta
+    $script:scelta = ''
+    return $r
+}
+
+function Scrivi([string]$p, [string]$v) { [IO.File]::WriteAllText($p, $v, (New-Object Text.UTF8Encoding($false))) }
+
+if ($modo -eq 'menu') {
+    Scrivi (Join-Path $cartella 'gui_ok.txt') '1'
+    while ($true) {
+        $s = Menu
+        if (-not $s) { $s = 'esci' }
+        if ($s -eq 'tecnico' -or $s -eq 'esci') { Scrivi $fScelta $s; break }
+        if ($s -eq 'testo') {
+            $x = ChiediTesto
+            if ($x) {
+                if (Conferma (T 'Va bene cos\u00ec?') ((T $frasi.testo) + (T $sicuro)) (T 'S\u00ec, procedi')) { Scrivi $fTesto $x; Scrivi $fScelta 'testo'; break }
+            }
+            continue
+        }
+        if ($s -eq 'completo') {
+            if (Conferma (T 'Sistemazione completa') (T $testoCompleto) (T 'S\u00ec, iniziamo')) { Scrivi $fScelta 'completo'; break }
+            continue
+        }
+        if (Conferma (T 'Va bene cos\u00ec?') ((T $frasi[$s]) + (T $sicuro)) (T 'S\u00ec, procedi')) { Scrivi $fScelta $s; break }
+    }
+}
+elseif ($modo -eq 'lavoro') {
+    SchermataLavoro
+}
+elseif ($modo -eq 'risultato') {
+    $stato = 'ATT'
+    $resta = @()
+    if (Test-Path -LiteralPath $fEsito) {
+        $r = @(Get-Content -LiteralPath $fEsito -Encoding UTF8)
+        if ($r.Count -gt 0) { $stato = ([string]$r[0]).Trim() }
+        if ($r.Count -gt 1) { $resta = @($r[1..($r.Count - 1)] | Where-Object { $_ -and $_.Trim() }) }
+    }
+    $s = SchermataRisultato $stato $resta
+    if (-not $s) { $s = 'esci' }
+    Scrivi $fScelta $s
+}
+elseif ($modo -eq 'schermate') {
+    [void](Menu)
+    [void](Conferma (T 'Va bene cos\u00ec?') ((T $frasi.stampante) + (T $sicuro)) (T 'S\u00ec, procedi') 'conferma')
+    [void](Conferma (T 'Sistemazione completa') (T $testoCompleto) (T 'S\u00ec, iniziamo') 'completa')
+    [void](ChiediTesto 'testo')
+    SchermataLavoro 'lavoro'
+    [void](SchermataRisultato 'OK' @() 'risultato_ok')
+    [void](SchermataRisultato 'ATT' @((T 'Controlla che la stampante sia accesa e collegata con il cavo.'), (T 'Metti la carta nel cassetto e premi il tasto di avvio.')) 'risultato_resta')
+}
 #PS_CHIEDI#
 # CHIEDI RinascitaPC - opzione 16: capisce la richiesta (qualsiasi), diagnostica e ripara da solo
 # Con internet: l'IA (servizio gratuito su Cloudflare) ragiona a giri: propone comandi, vede il risultato, riprova.
@@ -1948,6 +2386,7 @@ function Diagnosi($tema, [bool]$mostra) {
 
 # ---- Programma principale ----
 $richiesta = [string]$env:CHIEDI_TESTO
+if (-not $richiesta -and $env:CHIEDI_FILE -and (Test-Path -LiteralPath $env:CHIEDI_FILE)) { $richiesta = ([IO.File]::ReadAllText($env:CHIEDI_FILE, [Text.Encoding]::UTF8)).Trim() -replace '[\r\n"]+', ' ' }
 Riga ('=== CHIEDI: "' + $richiesta + '" ===') 'Cyan'
 $scelti = @()
 foreach ($t in $Temi) { if ($richiesta -match $t.re) { $scelti += $t } }
