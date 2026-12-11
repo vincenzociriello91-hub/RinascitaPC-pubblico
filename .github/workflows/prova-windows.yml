@@ -7,6 +7,9 @@ on:
     branches: [test-vm]  # sul ramo principale parte solo a mano (Run workflow)
   workflow_dispatch:
 
+env:
+  RINASCITA_TECNICO: "1"
+
 jobs:
   prova:
     runs-on: windows-latest

@@ -67,6 +67,7 @@ if /i not "%ARG1%"=="ripara" if /i not "%ARG1%"=="verifica" if /i not "%ARG1%"==
 :: Senza argomenti parte la finestra semplice (pulsanti grandi); con "tecnico" il menu a testo di sempre.
 set "SEMPLICE=1"
 if defined ARG1 set "SEMPLICE="
+if defined RINASCITA_TECNICO set "SEMPLICE="
 set "SELF=%~f0"
 set "SELFDIR=%~dp0"
 cd /d "%~dp0"
@@ -202,14 +203,17 @@ echo.
 echo   RinascitaPC %VERSIONE%
 echo   Guarda la finestra sullo schermo: scegli il pulsante giusto.
 del "%OUT%\scelta.txt" "%OUT%\gui_ok.txt" "%OUT%\fine.flag" "%OUT%\esito_gui.txt" >nul 2>&1
+set "GSCELTA="
+if defined RINASCITA_GUITEST (set "GSCELTA=%RINASCITA_GUITEST%" & goto gui_dopo_scelta)
 powershell -NoProfile -ExecutionPolicy Bypass -STA -File "%GUIPS%" menu
 if not exist "%OUT%\gui_ok.txt" goto gui_non_parte
-set "GSCELTA="
 if exist "%OUT%\scelta.txt" set /p GSCELTA=<"%OUT%\scelta.txt"
 if not defined GSCELTA goto esci
+:gui_dopo_scelta
 if "%GSCELTA%"=="esci" goto esci
 if "%GSCELTA%"=="tecnico" (set "SEMPLICE=" & goto menu)
 call :gui_lavoro
+if defined RINASCITA_GUITEST goto esci
 if "%GFINE%"=="esci" goto esci
 goto gui_menu
 

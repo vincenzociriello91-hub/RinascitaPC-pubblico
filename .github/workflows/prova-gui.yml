@@ -31,6 +31,16 @@ jobs:
           $env:GUI_SHOT = "$PWD\shots\s"
           powershell -NoProfile -ExecutionPolicy Bypass -STA -File gui.ps1 schermate 2>&1 | Out-String
           Get-ChildItem shots | Select-Object Name, Length | Format-Table | Out-String
+      - name: Percorso completo della finestra semplice (scelta Stampante)
+        shell: cmd
+        env:
+          RINASCITA_GUITEST: stampante
+          GUI_SHOT: ${{ github.workspace }}\shots\e2e
+          CHIEDI_AUTO: "1"
+        run: |
+          cmd /c "RinascitaPC.bat < NUL > e2e_out.txt 2>&1"
+          type e2e_out.txt
+          for /d %%d in (%USERPROFILE%\Desktop\RinascitaPC_*) do (echo ---- %%d & type "%%d\esito_gui.txt" & dir /b "%%d")
       - name: Pubblica le immagini
         shell: bash
         run: |
