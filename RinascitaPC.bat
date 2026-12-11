@@ -33,7 +33,7 @@ setlocal EnableExtensions
 :: Se lo script parte da PowerShell 7 (es. Terminale di Windows), PSModulePath punta ai suoi
 :: moduli e il PowerShell 5.1 usato qui non trova i comandi: vuota, 5.1 rimette i suoi percorsi.
 set "PSModulePath="
-set "VERSIONE=4.6 del 11-12-2026"
+set "VERSIONE=4.7 del 11-12-2026"
 :: Invio del rapporto via internet, per i PC senza Google Drive per desktop.
 :: RAPPORTO_URL = indirizzo della web app RinascitaPC_ricevitore.gs (vuoto = invio via internet spento)
 set "RAPPORTO_URL=https://script.google.com/macros/s/AKfycbz5eZc7TlzV4RdVIGaoaqr5JZH05P6geqzIIAsYAzhdZAgcLLznEGbgZiFGv1hmQeRf/exec"
@@ -480,7 +480,7 @@ exit /b
 :: Elenco dei programmi all'avvio (chiavi Run, cartelle Esecuzione automatica, app dello Store):
 :: lo usano le misure e la disattivazione automatica in :prestazioni.
 set "PSAV=$ErrorActionPreference='SilentlyContinue'; function LogR($x){ if($env:LOG){ try { Add-Content -LiteralPath $env:LOG -Value $x -Encoding ASCII -ErrorAction Stop } catch {} } }; $hk='Registry::HKEY_CURRENT_USER'; $hc=$hk + '\Software\Classes'; if($env:UK -like 'HKU\*'){ $sid=$env:UK.Substring(4); $hk='Registry::HKEY_USERS\' + $sid; $hc=$hk + '_Classes' }; $lm='Registry::HKEY_LOCAL_MACHINE\SOFTWARE'; $cv='\Microsoft\Windows\CurrentVersion'; $sa=$cv + '\Explorer\StartupApproved\'"
-set "PSAV=%PSAV%; function Voci { $v=@(); foreach($r in @(@(($hk + '\Software' + $cv + '\Run'),($hk + '\Software' + $sa + 'Run')),@(($lm + $cv + '\Run'),($lm + $sa + 'Run')),@(($lm + '\WOW6432Node' + $cv + '\Run'),($lm + $sa + 'Run32')))){ $p=Get-ItemProperty -LiteralPath $r[0]; if($p){ foreach($x in $p.PSObject.Properties){ if($x.Name -notmatch '^PS(Path|ParentPath|ChildName|Drive|Provider)$'){ $v+=[pscustomobject]@{N=$x.Name; C=[string]$x.Value; A=$r[1]; T='R'; S=0} } } } }"
+set "PSAV=%PSAV%; function Voci { $v=@(); foreach($r in @(@(($hk + '\Software' + $cv + '\Run'),($hk + '\Software' + $sa + 'Run')),@(($lm + $cv + '\Run'),($lm + $sa + 'Run')),@(($lm + '\WOW6432Node' + $cv + '\Run'),($lm + $sa + 'Run32')))){ $p=Get-ItemProperty -LiteralPath $r[0]; if($p){ foreach($x in $p.PSObject.Properties){ if($x.Name -notmatch '^PS(Path|ParentPath|ChildName|Drive|Provider)$' -and $x.Name -ne '(default)'){ $v+=[pscustomobject]@{N=$x.Name; C=[string]$x.Value; A=$r[1]; T='R'; S=0} } } } }"
 set "PSAV=%PSAV%; $us=[Environment]::GetFolderPath('Startup'); if($env:HW_PROFILO){ $us=Join-Path $env:HW_PROFILO 'AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup' }; foreach($f in @(@($us,($hk + '\Software' + $sa + 'StartupFolder')),@([Environment]::GetFolderPath('CommonStartup'),($lm + $sa + 'StartupFolder')))){ if($f[0]){ foreach($x in @(Get-ChildItem -LiteralPath $f[0] -File | Where-Object { $_.Name -ne 'desktop.ini' })){ $c=''; if($x.Extension -eq '.lnk'){ try { $c=(New-Object -ComObject WScript.Shell).CreateShortcut($x.FullName).TargetPath } catch {} }; $v+=[pscustomobject]@{N=$x.Name; C=[string]$c; A=$f[1]; T='R'; S=0} } } }"
 set "PSAV=%PSAV%; foreach($pk in @(Get-ChildItem -LiteralPath ($hc + '\Local Settings\Software' + $cv + '\AppModel\SystemAppData'))){ foreach($t in @(Get-ChildItem -LiteralPath $pk.PSPath)){ $st=(Get-ItemProperty -LiteralPath $t.PSPath).State; if($null -ne $st){ $v+=[pscustomobject]@{N=$pk.PSChildName; C=$t.PSChildName; A=$t.PSPath; T='S'; S=[int]$st} } } };@($v | Where-Object { $_.N }) }"
 set "PSAV=%PSAV%; function Spento($x){ if($x.T -eq 'S'){ return ($x.S -ne 2 -and $x.S -ne 4) }; $b=(Get-ItemProperty -LiteralPath $x.A -Name $x.N).($x.N); return [bool]($b -and ($b[0] -band 1)) }; $tieni='(?i)securityhealth|defender|msmpeng|antivir|avast|\bavg\b|avira|kaspersky|\bavp\b|\beset\b|ekrn|egui|norton|symantec|mcafee|bitdefender|malwarebytes|mbam|sophos|trend ?micro|panda|webroot|f-secure|comodo|realtek|\brtk|rthdvcpl|waves|maxxaudio|dolby|nahimic|sonic|igfx|intel|nvidia|\bamd\b|radeon|synaptics|syntp|\belan|\betd|alps|touchpad|logi|razer|corsair|steelseries|bluetooth|wacom|fingerprint|hotkey|thunderbolt|conexant|\bidt\b|audio|onedrive|googledrive|google drive|drivefs|dropbox|icloud|megasync|bitwarden|1password|keepass|lastpass|dashlane|vpn|wireguard|nordvpn|proton|anyconnect|globalprotect|forti|teamviewer|anydesk|ctfmon|narrator|magnify|\bosk\b|bitlocker|acronis|macrium|veeam|backblaze|rinascita|\basus|armoury|lenovo|vantage|\bdell\b|\bhp\b|hpcommand|\bacer\b|\bmsi\b|printer|epson|canon|brother'"
@@ -1982,6 +1982,8 @@ function ChiediIA([string]$richiesta, [string]$diagnosi, [int]$giro) {
 }
 
 # Esegue un giro di comandi proposti dall'IA. Ritorna quanti ne ha eseguiti (-1 se annullato da te)
+$script:fatti = @{}
+$script:nModifiche = 0
 $Etichetta = @{ 'L' = 'lettura'; 'M' = 'modifica'; 'P' = 'DELICATO' }
 function EseguiGiro($piano) {
     $lista = New-Object Collections.Generic.List[object]
@@ -2004,6 +2006,14 @@ function EseguiGiro($piano) {
             try { $ris = Read-Host ('  COMANDO DELICATO: ' + $x.c + '   -> lo eseguo? (S/N)') } catch {}
             if ($ris -notmatch '^[sSyY]') { Riga ('Non eseguito: ' + $x.c) 'Yellow'; Storia ('NON ESEGUITO, l utente ha detto no: ' + $x.c); continue }
         }
+        $chiave = $x.c.Trim().ToLower()
+        if ($script:fatti.ContainsKey($chiave) -and ($x.k -ne 'L' -or $script:fatti[$chiave] -eq $script:nModifiche)) {
+            Riga ('Gia eseguito prima, non lo ripeto: ' + $x.c) 'DarkGray'
+            Storia ('GIA ESEGUITO prima in questa sessione, non ripeterlo e proponi altro: ' + $x.c)
+            continue
+        }
+        $script:fatti[$chiave] = $script:nModifiche
+        if ($x.k -ne 'L') { $script:nModifiche++; $script:fatti[$chiave] = $script:nModifiche }
         if ($x.c -match '(?i)^(sfc|dism)\s') { Riga 'Questo comando puo richiedere molti minuti: aspetta.' 'Yellow' }
         $o = Esegui $x.c
         Riga ('> ' + $x.c)
