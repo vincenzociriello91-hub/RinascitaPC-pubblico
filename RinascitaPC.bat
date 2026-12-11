@@ -33,7 +33,7 @@ setlocal EnableExtensions
 :: Se lo script parte da PowerShell 7 (es. Terminale di Windows), PSModulePath punta ai suoi
 :: moduli e il PowerShell 5.1 usato qui non trova i comandi: vuota, 5.1 rimette i suoi percorsi.
 set "PSModulePath="
-set "VERSIONE=4.4 del 11-12-2026"
+set "VERSIONE=4.5 del 11-12-2026"
 :: Invio del rapporto via internet, per i PC senza Google Drive per desktop.
 :: RAPPORTO_URL = indirizzo della web app RinascitaPC_ricevitore.gs (vuoto = invio via internet spento)
 set "RAPPORTO_URL=https://script.google.com/macros/s/AKfycbz5eZc7TlzV4RdVIGaoaqr5JZH05P6geqzIIAsYAzhdZAgcLLznEGbgZiFGv1hmQeRf/exec"
@@ -139,7 +139,7 @@ echo   12. Apri la scheda hardware completa del PC
 echo   13. VERIFICA: e' andato tutto bene? (sola lettura, consigliata dopo il riavvio)
 echo   14. RIPARA TUTTO: sistema da solo i punti della verifica, riavvii compresi
 echo   15. ANALISI COMPLETA del PC, hardware e software (sola lettura)
-echo   16. CHIEDI: scrivi cosa non va (stampante, internet...) e lo sistemo da solo
+echo   16. CHIEDI: scrivi cosa non va (qualsiasi cosa) e lo sistemo da solo
 echo.
 echo    0. Esci
 echo.
@@ -1302,11 +1302,13 @@ exit /b
 
 :: Da qui in giu' ci sono solo gli script PowerShell delle opzioni 16 e 15: il batch non arriva mai qui.
 #PS_CHIEDI#
-# CHIEDI RinascitaPC - opzione 16: capisce la richiesta, diagnostica e ripara da solo
-# Con internet: chiede un piano all'IA (servizio gratuito su Cloudflare), controlla ogni comando
-# con una lista di comandi ammessi e lo esegue. Senza internet, o se restano problemi: ricette interne.
+# CHIEDI RinascitaPC - opzione 16: capisce la richiesta (qualsiasi), diagnostica e ripara da solo
+# Con internet: l'IA (servizio gratuito su Cloudflare) ragiona a giri: propone comandi, vede il risultato, riprova.
+# Ogni comando passa da Classifica: lettura = subito, modifica = dopo 10 secondi (c'e' il punto di ripristino),
+# delicato = chiede S/N, vietato = scartato. Senza internet, o se restano problemi: ricette interne.
 $ErrorActionPreference = 'SilentlyContinue'
 $ProgressPreference = 'SilentlyContinue'
+$ConfirmPreference = 'None'
 $auto = ($env:CHIEDI_AUTO -eq '1')
 $cartella = $env:OUT
 if (-not $cartella) { $cartella = [IO.Path]::GetTempPath() }
@@ -1314,8 +1316,11 @@ $out = Join-Path $cartella 'chiedi.txt'
 $script:residui = New-Object Collections.Generic.List[string]
 $script:testo = New-Object Collections.Generic.List[string]
 $script:probl = New-Object Collections.Generic.List[string]
+$script:storia = New-Object Collections.Generic.List[string]
+$script:aMano = New-Object Collections.Generic.List[string]
 $script:mostra = $true
 $script:riavvio = $false
+$script:sistemaFatto = $false
 
 function Riga([string]$t, [string]$col = 'Gray') {
     Write-Host ('  ' + $t) -ForegroundColor $col
@@ -1323,44 +1328,188 @@ function Riga([string]$t, [string]$col = 'Gray') {
 }
 function Dato([string]$t) { if ($script:mostra) { Riga $t }; $script:testo.Add($t) }
 function Prob([string]$t) { $script:probl.Add($t) }
+function Storia([string]$t) { $script:storia.Add($t) }
+function Taglia([string]$s, [int]$n) { if ($s.Length -gt $n) { return $s.Substring(0, $n) + ' ...' }; return $s }
 
-# ---- Controllo dei comandi proposti dall'IA: solo questi, una riga, niente di distruttivo ----
-$Ammessi = 'get-printer', 'get-printerport', 'get-printerdriver', 'get-printjob', 'remove-printjob', 'remove-printer', 'set-printer', 'add-printerport', 'add-printerdriver', 'get-service', 'restart-service', 'start-service', 'stop-service', 'set-service', 'get-netadapter', 'restart-netadapter', 'enable-netadapter', 'get-netipconfiguration', 'clear-dnsclientcache', 'test-netconnection', 'resolve-dnsname', 'ipconfig', 'netsh', 'pnputil', 'get-pnpdevice', 'get-winevent', 'get-process', 'where-object', 'select-object', 'sort-object', 'format-list', 'format-table', 'out-string'
-$ServiziOk = '(?i)\b(Spooler|PrintNotify|Dnscache|Dhcp|NlaSvc|netprofm|WlanSvc|Wcmsvc|Eaphost)\b'
+# ---- Controllo dei comandi: una riga, niente di distruttivo, tre livelli (L lettura, M modifica, P delicato) ----
+function Espandi([string]$c) {
+    $coppie = @(@('%TEMP%', $env:TEMP), @('%WINDIR%', $env:SystemRoot), @('%SYSTEMDRIVE%', $env:SystemDrive), @('%LOCALAPPDATA%', $env:LOCALAPPDATA))
+    foreach ($p in $coppie) { if ($p[1]) { $c = $c -ireplace [regex]::Escape($p[0]), ([string]$p[1]).Replace('$', '$$') } }
+    return $c
+}
 
-# shortcut: i nomi di stampanti di rete (\\server\nome) sono bloccati dal controllo; si usano le ricette interne
-function Valida([string]$c) {
-    $c = $c.Trim()
-    if ($c.Length -lt 3 -or $c.Length -gt 300) { return 'lunghezza non valida' }
-    if ($c -match '[;&`{}<>\r\n$]') { return 'caratteri non ammessi' }
-    foreach ($st in ($c -split '\|')) {
-        $t = ($st.Trim() -split '\s+')[0].ToLower()
-        if ($Ammessi -notcontains $t) { return ('comando non ammesso: ' + $t) }
+$Lettura = @('get-service', 'get-process', 'get-ciminstance', 'get-wmiobject', 'get-pnpdevice', 'get-pnpdeviceproperty', 'get-winevent', 'get-eventlog', 'get-netadapter', 'get-netadapterstatistics', 'get-netadapterbinding', 'get-netipconfiguration', 'get-netipaddress', 'get-netroute', 'get-netconnectionprofile', 'get-dnsclientserveraddress', 'get-dnsclientcache', 'get-netfirewallprofile', 'get-printer', 'get-printerport', 'get-printerdriver', 'get-printjob', 'get-scheduledtask', 'get-scheduledtaskinfo', 'get-hotfix', 'get-volume', 'get-disk', 'get-partition', 'get-physicaldisk', 'get-psdrive', 'get-appxpackage', 'get-startapps', 'get-computerinfo', 'get-date', 'get-timezone', 'get-mpcomputerstatus', 'get-mpthreat', 'get-mpthreatdetection', 'get-counter', 'get-itemproperty', 'get-childitem', 'get-item', 'get-content', 'select-string', 'test-path', 'test-netconnection', 'test-connection', 'resolve-dnsname', 'measure-object', 'select-object', 'sort-object', 'where-object', 'group-object', 'format-list', 'format-table', 'out-string', 'get-windowsoptionalfeature')
+$Critici = '(?i)\b(WinDefend|Sense|WdNisSvc|WdNisDrv|WdFilter|mpssvc|BFE|wscsvc|SecurityHealthService|EventLog|RpcSs|RpcEptMapper|DcomLaunch|LSM|SamSs|lsass|Winmgmt|PlugPlay|Power|ProfSvc|gpsvc|UserManager|TrustedInstaller|Schedule|CoreMessagingRegistrar|KeyIso)\b'
+$PercorsiCache = '(?i)^[a-z]:\\windows\\(temp|softwaredistribution(\\download)?|system32\\(catroot2|spool\\printers))(\\|$)|^[a-z]:\\users\\[^\\]+\\appdata\\local\\temp(\\|$)'
+$PercorsiVietati = '(?i)^[a-z]:\\?\*?$|^[a-z]:\\(windows|users|program files( \(x86\))?|programdata)\\?\*?$|^[a-z]:\\windows\\system32(\\(?!spool)|$)|\\users\\[^\\]+\\(documents|desktop|pictures|downloads|videos|music|onedrive|appdata\\roaming)'
+$Personali = '(?i)\\users\\[^\\ ]+\\(documents|desktop|pictures|downloads|videos|music|onedrive)'
+$RegistroOk = '(?i)^HKCU:\\|^HKLM:\\SOFTWARE\\(Microsoft\\Windows\\CurrentVersion|Policies)(\\|$)'
+$RegistroNo = '(?i)defender|firewall|\\lsa\b|\\sam\b|\\security\b|securityhealth|enablelua|consentprompt|disableantispyware'
+$ProcessiNo = '(?i)\b(csrss|winlogon|wininit|services|lsass|smss|system|svchost|dwm|fontdrvhost|msmpeng|securityhealth\w*|registry|memory compression)\b'
+
+function PercorsiDi([string]$s) {
+    $r = New-Object Collections.Generic.List[string]
+    foreach ($m in [regex]::Matches($s, '"([^"]*)"|''([^'']*)''')) { $v = $m.Groups[1].Value + $m.Groups[2].Value; if ($v -match '^[A-Za-z]:\\') { $r.Add($v) } }
+    $senza = [regex]::Replace($s, '"[^"]*"|''[^'']*''', ' ')
+    foreach ($m in [regex]::Matches($senza, '[A-Za-z]:\\\S*')) { $r.Add($m.Value) }
+    return @($r)
+}
+
+function ClasseStadio([string]$s) {
+    $s = $s.Trim()
+    $t = ($s -split '\s+')[0].ToLower()
+    $low = $s.ToLower()
+    if ($Lettura -contains $t) {
+        if ($t -eq 'get-content' -and $low -notmatch '\\windows\\(logs|inf|panther)\\') { return 'X:Get-Content solo sui log di Windows' }
+        if ($t -eq 'select-string' -and $low -match '-path' -and $low -notmatch '\\windows\\(logs|inf|panther)\\') { return 'X:Select-String solo sui log di Windows' }
+        if ($low -match $Personali) { return 'X:cartelle personali' }
+        if ($low -match '(?i)hk\w+:\\.*\\(sam|security)\b') { return 'X:registro protetto' }
+        return 'L'
     }
-    if ($c -match '(?i)^ipconfig' -and $c -notmatch '(?i)^ipconfig(\s+/(flushdns|release|renew|registerdns|all))?$') { return 'ipconfig: opzione non ammessa' }
-    if ($c -match '(?i)^netsh' -and $c -notmatch '(?i)^netsh\s+(winsock\s+reset|int(erface)?\s+ip\s+reset)$') { return 'netsh: solo il reset di rete' }
-    if ($c -match '(?i)^pnputil' -and $c -notmatch '(?i)^pnputil\s+/scan-devices$') { return 'pnputil: solo /scan-devices' }
-    if ($c -match '(?i)\b(start|stop|restart|set)-service\b' -and $c -notmatch $ServiziOk) { return 'servizio non ammesso' }
-    if ($c -match '(?i)\bset-service\b' -and $c -notmatch '(?i)-StartupType\s+(Automatic|Manual)\b') { return 'Set-Service: solo avvio Automatic o Manual' }
-    if ($c -match '(?i)-InfPath|-ComputerName|-Credential|-Uri\b|https?:|\.exe|\.bat|\.cmd|\.ps1|\.dll|\\\\') { return 'parametro non ammesso' }
-    return $null
+    if ($t -match '^(restart|start|stop)-service$') {
+        if ($s -match $Critici) { return 'X:servizio vitale' }
+        if ($s -match '\*') { return 'X:jolly sui servizi' }
+        return 'M'
+    }
+    if ($t -eq 'set-service') {
+        if ($s -match $Critici) { return 'X:servizio vitale' }
+        if ($s -match '(?i)-StartupType\s+Disabled\b') { return 'P' }
+        if ($s -match '(?i)-StartupType\s+(Automatic|Manual)\b') { return 'M' }
+        return 'X:Set-Service: solo -StartupType'
+    }
+    if ($t -match '^(restart-netadapter|enable-netadapter|enable-pnpdevice|clear-dnsclientcache|set-dnsclientserveraddress|remove-printjob|set-printer|add-printerport|add-printerdriver|start-mpscan|update-mpsignature|optimize-volume|set-timezone|start-scheduledtask|enable-scheduledtask)$') { return 'M' }
+    if ($t -match '^(remove-printer|disable-pnpdevice|disable-netadapter|disable-scheduledtask|remove-appxpackage|clear-recyclebin)$') { return 'P' }
+    if ($t -eq 'repair-volume') { if ($low -match '-offlinescanandfix|-spotfix') { return 'P' }; return 'L' }
+    if ($t -eq 'stop-process') { if ($s -match $ProcessiNo) { return 'X:processo di sistema' }; return 'P' }
+    if ($t -match '^(remove-item|rename-item)$') {
+        $pp = @(PercorsiDi $s)
+        if ($pp.Count -eq 0) { return 'X:serve il percorso completo' }
+        $tutti = $true
+        foreach ($p in $pp) {
+            if ($p -match '\.\.') { return 'X:percorso non valido' }
+            if ($p -match $PercorsiVietati) { return 'X:percorso protetto' }
+            if ($p -notmatch $PercorsiCache) { $tutti = $false }
+        }
+        if ($tutti) { return 'M' }
+        return 'P'
+    }
+    if ($t -match '^(set|new|remove)-itemproperty$') {
+        $rr = @([regex]::Matches($s, 'HK\w+:\\[^\s''"]*') | ForEach-Object { $_.Value })
+        if ($rr.Count -eq 0) { return 'X:serve il percorso del registro' }
+        foreach ($p in $rr) { if ($p -notmatch $RegistroOk -or $p -match $RegistroNo) { return 'X:registro non ammesso' } }
+        return 'P'
+    }
+    switch -regex ($low) {
+        '^ipconfig(\s+/(all|displaydns))?$' { return 'L' }
+        '^ipconfig\s+/(flushdns|release|renew|registerdns)$' { return 'M' }
+        '^(ping|tracert|nslookup)\s' { if ($low -match '\s-t(\s|$)|\s-l\s+\d{5}') { return 'X:ping senza fine' }; return 'L' }
+        '^netstat(\s+-[anors]+)*$' { return 'L' }
+        '^(systeminfo|driverquery|tasklist|hostname)(\s|$)' { if ($low -match '\s/(s|u|p)(\s|$)') { return 'X:opzione non ammessa' }; return 'L' }
+        '^sc\s+(query|queryex|qc|qfailure)\b' { return 'L' }
+        '^schtasks\s+/query\b' { return 'L' }
+        '^powercfg\s+/(list|l|query|q|getactivescheme|devicequery|requests|a)(\s|$)' { return 'L' }
+        '^powercfg\s+/(setactive|s)\s+[\w-]+$' { return 'M' }
+        '^w32tm\s+/query\b' { return 'L' }
+        '^w32tm\s+/resync$' { return 'M' }
+        '^sfc\s+/verifyonly$' { return 'L' }
+        '^sfc\s+/scannow$' { return 'P' }
+        '^chkdsk(\s+[a-z]:)?$' { return 'L' }
+        '^chkdsk(\s+[a-z]:)?(\s+/(f|r|x|b|spotfix|offlinescanandfix))+$' { return 'P' }
+        '^reg\s+query\b' { if ($low -match '\\(sam|security)\b') { return 'X:registro protetto' }; return 'L' }
+        '^pnputil\s+/enum-devices(\s+/\w+)*$' { return 'L' }
+        '^pnputil\s+/scan-devices$' { return 'M' }
+        '^arp\s+-a$' { return 'L' }
+        '^route\s+print$' { return 'L' }
+        '^netsh\s+(wlan|interface|int|advfirewall|winsock|http|lan)\s+show\b' { return 'L' }
+        '^netsh\s+winsock\s+reset$' { return 'M' }
+        '^netsh\s+int(erface)?\s+ip\s+reset$' { return 'M' }
+        '^netsh\s+wlan\s+connect\s' { return 'M' }
+        '^netsh\s+wlan\s+delete\s+profile\b' { return 'P' }
+        '^dism\s' {
+            if ($low -notmatch '/online') { return 'X:DISM: solo /Online' }
+            if ($low -match '/resetbase') { return 'X:DISM /ResetBase non ammesso' }
+            if ($low -match '/(get-\w+|checkhealth|scanhealth)') { return 'L' }
+            if ($low -match '/(restorehealth|startcomponentcleanup)') { return 'P' }
+            return 'X:DISM: opzione non ammessa'
+        }
+    }
+    return ('X:comando non ammesso: ' + $t)
+}
+
+# Blocchi { ... } ammessi solo dentro Where-Object (e ForEach-Object { $_.Prop }): confronti semplici su $_.Proprieta, niente metodi, niente altro codice
+function BloccoOk([string]$b) {
+    $ph = [string][char]1
+    $x = [regex]::Replace($b, '''[^''$`]*''|"[^"$`]*"', $ph)
+    $x = [regex]::Replace($x, '\$_(\.\w+)*(?![\w(.])', $ph)
+    $x = [regex]::Replace($x, '(?i)\$(null|true|false)\b', $ph)
+    $x = [regex]::Replace($x, '(?i)\b\d+(\.\d+)?(kb|mb|gb)?\b', $ph)
+    $x = [regex]::Replace($x, '(?i)(?<![\w-])-(eq|ne|gt|lt|ge|le|like|notlike|match|notmatch|contains|notcontains|in|notin|and|or|not)\b', $ph)
+    $x = [regex]::Replace($x, '[()!]', ' ')
+    return (($x.Replace($ph, '')).Trim() -eq '')
+}
+
+# Livello del comando intero (la piu alta tra le fasi della pipeline) oppure X:motivo
+function Classifica([string]$c) {
+    $c = $c.Trim()
+    if ($c.Length -lt 3 -or $c.Length -gt 300) { return 'X:lunghezza non valida' }
+    $c = [regex]::Replace($c, '(?i)\b(?:where-object|where)\s*\{([^{}]*)\}', [Text.RegularExpressions.MatchEvaluator]{ param($m) if (BloccoOk $m.Groups[1].Value) { 'Where-Object -Property Name' } else { 'Where-Object {BAD}' } })
+    $c = [regex]::Replace($c, '(?i)\b(?:foreach-object|foreach)\s*\{\s*\$_\.(\w+)\s*\}', 'Select-Object -ExpandProperty $1')
+    if ($c -match '[;&`{}<>\r\n$]') { return 'X:caratteri non ammessi' }
+    $g = $c
+    if ($c -match '(?i)^(test-netconnection|test-connection)\b') { $g = $c -ireplace '-ComputerName', '' }
+    if ($g -match '(?i)-InfPath|-Credential|-EncodedCommand|-ComputerName|-Uri\b|https?:|\.exe\b|\.bat\b|\.cmd\b|\.ps1\b|\.dll\b|\.vbs\b|\.msi\b|\\\\|invoke-|\biex\b|start-process|restart-computer|stop-computer|\bshutdown\b|format-volume|clear-disk|remove-partition|set-mppreference|add-mppreference|disable-bitlocker|powershell') { return 'X:parametro o comando non ammesso' }
+    $max = 'L'
+    foreach ($st in ($c -split '\|')) {
+        $k = ClasseStadio $st
+        if ($k.StartsWith('X:')) { return $k }
+        if ($k -ne 'L' -and $st -match '(?i)defender|windefend|firewall|mpssvc|bitlocker') { return 'X:antivirus, firewall e BitLocker non si toccano' }
+        if ($k -eq 'P') { $max = 'P' } elseif ($k -eq 'M' -and $max -eq 'L') { $max = 'M' }
+    }
+    return $max
 }
 
 if ($env:CHIEDI_TEST -eq '1') {
-    $si = @('Restart-Service Spooler', 'Get-Printer | Where-Object -Property PrinterStatus -ne Normal', 'ipconfig /flushdns', 'netsh winsock reset', 'Set-Service -Name Spooler -StartupType Automatic', 'Get-NetAdapter | Restart-NetAdapter', 'pnputil /scan-devices')
-    $no = @('Remove-Item C:\x', 'Restart-Service WinDefend', 'Stop-Computer', 'Get-Printer; calc', 'Invoke-WebRequest http://x', 'ipconfig /all > a.txt', 'netsh advfirewall set allprofiles state off', 'Set-Service Spooler -StartupType Disabled', 'Get-Printer | ForEach-Object { x }', 'powershell -c x', 'Get-Content $env:USERPROFILE', 'Add-PrinterDriver -Name x -InfPath c:\a.inf', 'ipconfig /release6')
+    $casi = @(
+        @('L', 'Get-Service Spooler'), @('L', 'Get-WinEvent -LogName System -MaxEvents 20'), @('L', 'Get-Process | Sort-Object CPU -Descending | Select-Object -First 5'),
+        @('L', 'ipconfig /all'), @('L', 'Test-NetConnection -ComputerName 1.1.1.1'), @('L', 'sfc /verifyonly'), @('L', 'netsh wlan show profiles'), @('L', 'powercfg /list'),
+        @('L', 'Get-ChildItem %TEMP%'), @('L', 'Select-String -Path %WINDIR%\Logs\CBS\CBS.log -Pattern corrupt'), @('L', 'DISM /Online /Cleanup-Image /CheckHealth'),
+        @('L', 'reg query HKLM\SOFTWARE\Microsoft'), @('L', 'chkdsk'), @('L', 'Get-ItemProperty HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run'), @('L', 'ping 8.8.8.8'),
+        @('L', 'Get-Service | Where-Object { $_.Status -eq ''Stopped'' } | Select-Object Name'), @('L', 'Get-Process | Where-Object {$_.WorkingSet -gt 100MB -and $_.Name -notlike ''*svc*''} | Sort-Object WorkingSet -Descending'),
+        @('L', 'Get-Service | ForEach-Object { $_.Name }'), @('M', 'Get-Service | Where-Object { $_.Name -like ''Audio*'' } | Restart-Service'),
+        @('X', 'Get-Process | Where-Object { $_.Kill() }'), @('X', 'Get-Service | Where-Object { Remove-Item C:\x }'), @('X', 'Get-Process | Where-Object { $_.Name -eq ''a'' ; calc }'),
+        @('X', 'Get-Service | Where-Object { $(calc) }'), @('X', 'Get-Process | Where-Object { $_.Name.ToString() -eq ''a'' }'), @('X', 'Get-Service | ForEach-Object { Remove-Item $_ }'), @('X', 'Get-Service | Where-Object { $_.Name -eq $env:X }'),
+        @('M', 'Restart-Service Spooler'), @('M', 'ipconfig /flushdns'), @('M', 'netsh winsock reset'), @('M', 'Set-Service -Name Spooler -StartupType Automatic'),
+        @('M', 'Get-NetAdapter | Restart-NetAdapter'), @('M', 'pnputil /scan-devices'), @('P', 'sfc /scannow'), @('M', 'Remove-Item %TEMP%\* -Recurse -Force'),
+        @('M', 'Remove-Item C:\Windows\SoftwareDistribution\Download\* -Recurse -Force'), @('M', 'Rename-Item -Path C:\Windows\SoftwareDistribution -NewName SoftwareDistribution.old'),
+        @('M', 'powercfg /setactive 381b4222-f694-41f0-9685-ff5bb260df2e'), @('M', 'w32tm /resync'), @('M', 'Enable-PnpDevice -InstanceId USB\X'),
+        @('M', 'Set-DnsClientServerAddress -InterfaceIndex 3 -ServerAddresses 1.1.1.1,8.8.8.8'), @('M', 'Clear-DnsClientCache'), @('P', 'DISM /Online /Cleanup-Image /RestoreHealth'),
+        @('P', 'Remove-Printer -Name X'), @('P', 'Disable-PnpDevice -InstanceId X'), @('P', 'Set-Service -Name X -StartupType Disabled'), @('P', 'Stop-Process -Name notepad'),
+        @('P', 'Remove-Item C:\Temp\vecchio -Recurse'), @('P', 'Remove-ItemProperty -Path HKCU:\Software\Microsoft\Windows\CurrentVersion\Run -Name Foo'), @('P', 'chkdsk C: /f'), @('P', 'netsh wlan delete profile name=x'),
+        @('X', 'Remove-Item C:\Users\Mario\Documents -Recurse'), @('X', 'Remove-Item C:\ -Recurse'), @('X', 'Remove-Item C:\Windows\System32 -Recurse'), @('X', 'Remove-Item ..\..\x'),
+        @('X', 'Restart-Service WinDefend'), @('X', 'Stop-Service mpssvc'), @('X', 'Stop-Computer'), @('X', 'Restart-Computer'), @('X', 'Get-Printer; calc'), @('X', 'Invoke-WebRequest http://x'),
+        @('X', 'ipconfig /all > a.txt'), @('X', 'netsh advfirewall set allprofiles state off'), @('X', 'Set-MpPreference -DisableRealtimeMonitoring 1'), @('X', 'Get-Printer | ForEach-Object { x }'),
+        @('X', 'powershell -c x'), @('X', 'Get-Content C:\Users\Mario\Documents\a.txt'), @('X', 'Add-PrinterDriver -Name x -InfPath c:\a.inf'), @('X', 'ipconfig /release6'),
+        @('X', 'Set-ItemProperty -Path HKLM:\SYSTEM\CurrentControlSet\Services\x -Name Start -Value 4'), @('X', 'Set-ItemProperty -Path HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Windows Defender\x -Name a -Value 1'),
+        @('X', 'Stop-Process -Name lsass'), @('X', 'Get-ChildItem C:\Users\Mario\Documents'), @('X', 'sc stop WinDefend'), @('X', 'DISM /Online /Cleanup-Image /StartComponentCleanup /ResetBase'),
+        @('X', 'ping -t 1.1.1.1'), @('X', 'Start-Process notepad'), @('X', 'net user x y /add'), @('X', 'reg delete HKLM\x'), @('X', 'Get-Content $env:USERPROFILE')
+    )
     $errori = 0
-    foreach ($c in $si) { $v = Valida $c; if ($v) { Write-Host ('ATTESO OK ma rifiutato: ' + $c + ' -> ' + $v); $errori++ } }
-    foreach ($c in $no) { if (-not (Valida $c)) { Write-Host ('ATTESO NO ma accettato: ' + $c); $errori++ } }
-    Write-Host ('Prova del controllo comandi: ' + $errori + ' errori')
+    foreach ($x in $casi) {
+        $k = Classifica (Espandi $x[1])
+        $l = $k.Substring(0, 1)
+        if ($l -ne $x[0]) { Write-Host ('ATTESO ' + $x[0] + ' ma ' + $k + ': ' + $x[1]); $errori++ }
+    }
+    Write-Host ('Prova del controllo comandi: ' + $errori + ' errori su ' + $casi.Count + ' casi')
     exit $errori
 }
 
 function Esegui([string]$c) {
+    $ErrorActionPreference = 'Continue'
     $r = ''
     try { $r = (& ([scriptblock]::Create($c)) 2>&1 | Out-String).Trim() } catch { $r = 'ERRORE: ' + $_.Exception.Message }
-    if ($r.Length -gt 700) { $r = $r.Substring(0, 700) + ' ...' }
-    return $r
+    $r = $r -replace "`0", ''
+    if (-not $r) { $r = '(nessun output)' }
+    return (Taglia $r 1500)
 }
 
 function Conto([int]$s) {
@@ -1372,35 +1521,72 @@ function Conto([int]$s) {
     return $true
 }
 
-# ---- Servizio IA online ----
-function ChiediIA([string]$richiesta, [string]$diagnosi) {
+# ---- Servizio IA online (a giri) ----
+function Anonimo([string]$d) {
+    foreach ($x in @($env:COMPUTERNAME, $env:USERNAME)) { if ($x -and $x.Length -ge 3) { $d = $d.Replace($x, '***') } }
+    return $d
+}
+function ChiediIA([string]$richiesta, [string]$diagnosi, [int]$giro) {
     try {
         [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-        $d = $diagnosi
-        foreach ($x in @($env:COMPUTERNAME, $env:USERNAME)) { if ($x -and $x.Length -ge 3) { $d = $d.Replace($x, '***') } }
-        $b = ConvertTo-Json -InputObject @{ richiesta = $richiesta; diagnosi = $d } -Compress
-        return (Invoke-RestMethod -Uri $env:CHIEDI_URL -Method Post -Headers @{ 'x-rinascita-chiave' = $env:CHIEDI_KEY } -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($b)) -TimeoutSec 60 -ErrorAction Stop)
+        $st = Anonimo ($script:storia -join "`n")
+        if ($st.Length -gt 9000) { $st = $st.Substring($st.Length - 9000) }
+        $b = ConvertTo-Json -InputObject @{ richiesta = $richiesta; diagnosi = (Anonimo $diagnosi); storia = $st; giro = $giro } -Compress
+        return (Invoke-RestMethod -Uri $env:CHIEDI_URL -Method Post -Headers @{ 'x-rinascita-chiave' = $env:CHIEDI_KEY } -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($b)) -TimeoutSec 90 -ErrorAction Stop)
     } catch {
         Riga ('Servizio IA non raggiungibile: ' + $_.Exception.Message) 'Yellow'
         return $null
     }
 }
 
-function EseguiPiano($piano) {
-    Riga ('IA: ' + $piano.spiegazione) 'Cyan'
-    $buoni = @()
-    foreach ($c in @($piano.comandi)) {
-        $v = Valida ([string]$c)
-        if ($v) { Riga ('Scartato (' + $v + '): ' + $c) 'Yellow' } else { $buoni += [string]$c }
+# Esegue un giro di comandi proposti dall'IA. Ritorna quanti ne ha eseguiti (-1 se annullato da te)
+$Etichetta = @{ 'L' = 'lettura'; 'M' = 'modifica'; 'P' = 'DELICATO' }
+function EseguiGiro($piano) {
+    $lista = New-Object Collections.Generic.List[object]
+    foreach ($c0 in @($piano.comandi)) {
+        $c = Espandi ([string]$c0)
+        $k = Classifica $c
+        if ($k.StartsWith('X:')) { Riga ('Scartato (' + $k.Substring(2) + '): ' + $c0) 'Yellow'; Storia ('RIFIUTATO dal controllo (' + $k.Substring(2) + '): ' + $c0); continue }
+        $lista.Add([pscustomobject]@{ c = $c; k = $k })
     }
-    if ($buoni.Count -eq 0) { Riga 'Nessun comando da eseguire proposto dall IA.'; return }
-    Riga 'Comandi che eseguo:'
-    foreach ($c in $buoni) { Riga ('   ' + $c) }
-    if (-not $auto) { if (-not (Conto 10)) { Riga 'Piano dell IA annullato da te.' 'Yellow'; return } }
-    foreach ($c in $buoni) {
-        $o = Esegui $c
-        Riga ('> ' + $c)
-        if ($o) { Riga ('   ' + ($o -replace '\s*\r?\n\s*', ' | ')) }
+    if ($lista.Count -eq 0) { return 0 }
+    Riga 'Comandi di questo giro:'
+    foreach ($x in $lista) { Riga ('   [' + $Etichetta[$x.k] + '] ' + $x.c) }
+    $modif = @($lista | Where-Object { $_.k -ne 'L' })
+    if ($modif.Count -gt 0 -and -not $auto) { if (-not (Conto 10)) { Riga 'Giro annullato da te.' 'Yellow'; Storia 'ANNULLATO DALL UTENTE'; return -1 } }
+    $n = 0
+    foreach ($x in $lista) {
+        if ($x.k -eq 'P') {
+            if ($auto) { Riga ('Saltato (serve la tua conferma): ' + $x.c) 'Yellow'; Storia ('SALTATO, serve la conferma dell utente: ' + $x.c); continue }
+            $ris = ''
+            try { $ris = Read-Host ('  COMANDO DELICATO: ' + $x.c + '   -> lo eseguo? (S/N)') } catch {}
+            if ($ris -notmatch '^[sSyY]') { Riga ('Non eseguito: ' + $x.c) 'Yellow'; Storia ('NON ESEGUITO, l utente ha detto no: ' + $x.c); continue }
+        }
+        if ($x.c -match '(?i)^(sfc|dism)\s') { Riga 'Questo comando puo richiedere molti minuti: aspetta.' 'Yellow' }
+        $o = Esegui $x.c
+        Riga ('> ' + $x.c)
+        Riga ('   ' + (Taglia ($o -replace '\s*\r?\n\s*', ' | ') 700))
+        Storia ('> ' + $x.c + "`n" + $o)
+        $n++
+    }
+    return $n
+}
+
+# ---- Pulizia comune (cartelle temporanee e cache di Windows Update) ----
+function PuliziaTemp {
+    $unita = $env:SystemDrive.Substring(0, 1)
+    $prima = (Get-PSDrive -Name $unita).Free
+    foreach ($p in @($env:TEMP, (Join-Path $env:SystemRoot 'Temp'), (Join-Path $env:SystemRoot 'SoftwareDistribution\Download'))) {
+        if ($p -and (Test-Path -LiteralPath $p)) { Get-ChildItem -LiteralPath $p -Force | Remove-Item -Recurse -Force }
+    }
+    $dopo = (Get-PSDrive -Name $unita).Free
+    Riga ('Pulizia cartelle temporanee: liberati circa ' + [math]::Max(0, [math]::Round(($dopo - $prima) / 1MB)) + ' MB')
+}
+
+function RiabilitaErrori([string[]]$classi) {
+    foreach ($d in @(Get-PnpDevice -PresentOnly | Where-Object { $_.Status -eq 'Error' -and (-not $classi -or ($classi -contains $_.Class)) })) {
+        Riga ('Riabilito il dispositivo: ' + $(if ($d.FriendlyName) { $d.FriendlyName } else { $d.InstanceId }))
+        Enable-PnpDevice -InstanceId $d.InstanceId -Confirm:$false
     }
 }
 
@@ -1546,7 +1732,185 @@ function RiparaInternet {
     }
 }
 
-# ---- Diagnosi generale (richieste senza ricetta) ----
+# ---- Audio ----
+function DiagAudio {
+    foreach ($n in @('AudioEndpointBuilder', 'Audiosrv')) {
+        $s = Get-Service -Name $n
+        if ($s) { Dato ('Servizio ' + $n + ': ' + $s.Status + ', avvio ' + $s.StartType); if ($s.Status -ne 'Running') { Prob ('il servizio audio ' + $n + ' e fermo') } }
+    }
+    $ep = @(Get-PnpDevice -Class AudioEndpoint -PresentOnly)
+    Dato ('Uscite e ingressi audio visti da Windows: ' + $ep.Count)
+    foreach ($d in @($ep | Select-Object -First 8)) { Dato ('  ' + $d.FriendlyName + ': ' + $d.Status) }
+    if ($ep.Count -eq 0) { Prob 'Windows non vede nessuna uscita audio: controlla casse o cuffie collegate (e il volume) e il driver della scheda audio' }
+    foreach ($d in @(Get-PnpDevice -Class Media -PresentOnly | Where-Object { $_.Status -eq 'Error' })) { Prob ('driver audio in errore: ' + $d.FriendlyName) }
+}
+function RiparaAudio {
+    Riga 'Riavvio i servizi audio di Windows'
+    Set-Service -Name AudioEndpointBuilder -StartupType Automatic
+    Set-Service -Name Audiosrv -StartupType Automatic
+    Restart-Service -Name AudioEndpointBuilder -Force
+    Start-Service -Name Audiosrv
+    RiabilitaErrori @('AudioEndpoint', 'Media')
+    [void](pnputil /scan-devices)
+    Start-Sleep -Seconds 3
+}
+
+# ---- Bluetooth ----
+function DiagBluetooth {
+    $s = Get-Service -Name bthserv
+    if ($s) { Dato ('Servizio Bluetooth: ' + $s.Status + ', avvio ' + $s.StartType); if ($s.Status -ne 'Running') { Prob 'il servizio Bluetooth e fermo' } }
+    $bt = @(Get-PnpDevice -Class Bluetooth -PresentOnly)
+    Dato ('Dispositivi Bluetooth visti da Windows: ' + $bt.Count)
+    foreach ($d in @($bt | Select-Object -First 8)) { Dato ('  ' + $d.FriendlyName + ': ' + $d.Status) }
+    if ($bt.Count -eq 0) { Prob 'nessun adattatore Bluetooth: attivalo (Impostazioni, tasto modalita aereo) o controlla il driver' }
+    foreach ($d in @($bt | Where-Object { $_.Status -eq 'Error' })) { Prob ('dispositivo Bluetooth in errore: ' + $d.FriendlyName) }
+}
+function RiparaBluetooth {
+    Riga 'Riavvio il servizio Bluetooth'
+    Set-Service -Name bthserv -StartupType Manual
+    Restart-Service -Name bthserv -Force
+    foreach ($u in @(Get-Service -Name 'BluetoothUserService*')) { Restart-Service -Name $u.Name -Force }
+    RiabilitaErrori @('Bluetooth')
+    [void](pnputil /scan-devices)
+    Start-Sleep -Seconds 3
+}
+
+# ---- Aggiornamenti di Windows ----
+function DiagAggiornamenti {
+    foreach ($n in @('wuauserv', 'bits', 'cryptsvc', 'UsoSvc')) {
+        $s = Get-Service -Name $n
+        if ($s) { Dato ('Servizio ' + $n + ': ' + $s.Status + ', avvio ' + $s.StartType); if ($s.StartType -eq 'Disabled') { Prob ('il servizio ' + $n + ' e disattivato') } }
+    }
+    $rb = (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired') -or (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending')
+    Dato ('Riavvio in sospeso: ' + $(if ($rb) { 'si' } else { 'no' }))
+    if ($rb) { Prob 'c e un riavvio in sospeso: riavvia il PC prima di aggiornare' }
+    $libero = [math]::Round((Get-PSDrive -Name ($env:SystemDrive.Substring(0, 1))).Free / 1GB, 1)
+    Dato ('Spazio libero su ' + $env:SystemDrive + ': ' + $libero + ' GB')
+    if ($libero -lt 10) { Prob 'poco spazio libero per gli aggiornamenti (meno di 10 GB)' }
+    $u = Get-HotFix | Sort-Object InstalledOn -Descending | Select-Object -First 1
+    if ($u) { Dato ('Ultimo aggiornamento installato: ' + $u.HotFixID + ' il ' + $u.InstalledOn) }
+    $er = @(Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-WindowsUpdateClient/Operational'; Level = 2; StartTime = (Get-Date).AddDays(-7) } -MaxEvents 5)
+    foreach ($e in $er) { Dato ('Errore Windows Update ' + $e.TimeCreated.ToString('dd/MM HH:mm') + ' id ' + $e.Id) }
+    if ($er.Count -gt 0) { Prob ('Windows Update ha dato ' + $er.Count + ' errori negli ultimi 7 giorni') }
+}
+function RiparaAggiornamenti {
+    Riga 'Azzero la cache di Windows Update (scaricamenti e catroot2)'
+    foreach ($n in @('wuauserv', 'bits', 'cryptsvc')) { Stop-Service -Name $n -Force }
+    Start-Sleep -Seconds 2
+    $sd = Join-Path $env:SystemRoot 'SoftwareDistribution\Download'
+    if (Test-Path -LiteralPath $sd) { Get-ChildItem -LiteralPath $sd -Force | Remove-Item -Recurse -Force }
+    $c2 = Join-Path $env:SystemRoot 'System32\catroot2'
+    if (Test-Path -LiteralPath ($c2 + '.old')) { Remove-Item -LiteralPath ($c2 + '.old') -Recurse -Force }
+    if (Test-Path -LiteralPath $c2) { Rename-Item -LiteralPath $c2 -NewName 'catroot2.old' }
+    foreach ($n in @('cryptsvc', 'bits', 'wuauserv')) { Set-Service -Name $n -StartupType Manual; Start-Service -Name $n }
+    Riga 'Fatto. Apri Impostazioni - Windows Update e premi Verifica aggiornamenti; se chiede il riavvio, riavvia.'
+    $script:riavvio = $true
+}
+
+# ---- Lentezza ----
+function DiagLentezza {
+    $os = Get-CimInstance Win32_OperatingSystem
+    $gg = [int]((Get-Date) - $os.LastBootUpTime).TotalDays
+    $ramLib = [math]::Round(100 * $os.FreePhysicalMemory / $os.TotalVisibleMemorySize)
+    $libero = [math]::Round((Get-PSDrive -Name ($env:SystemDrive.Substring(0, 1))).Free / 1GB, 1)
+    $cpu = (Get-CimInstance Win32_Processor | Measure-Object -Property LoadPercentage -Average).Average
+    Dato ('PC acceso da ' + $gg + ' giorni; RAM libera ' + $ramLib + '%; CPU al ' + $cpu + '%; spazio libero ' + $libero + ' GB')
+    foreach ($p in @(Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 5)) { Dato ('  processo ' + $p.ProcessName + ': ' + [math]::Round($p.WorkingSet64 / 1MB) + ' MB di RAM') }
+    $av = @(Get-CimInstance Win32_StartupCommand)
+    Dato ('Programmi che partono con Windows: ' + $av.Count)
+    $dk = Get-PhysicalDisk | Select-Object -First 1
+    if ($dk) { Dato ('Disco: ' + $dk.FriendlyName + ' tipo ' + $dk.MediaType) }
+    if ($gg -gt 14) { Prob ('il PC non viene riavviato da ' + $gg + ' giorni: riavvialo') }
+    if ($ramLib -lt 10) { Prob 'RAM quasi finita: chiudi i programmi pesanti (vedi elenco)' }
+    if ($libero -lt 10) { Prob 'poco spazio libero sul disco di sistema' }
+    if ($av.Count -gt 15) { Prob ('troppi programmi all avvio (' + $av.Count + '): usa l opzione 8 di RinascitaPC') }
+    if ($dk -and $dk.MediaType -eq 'HDD') { Prob 'disco meccanico (HDD): e la causa piu comune di lentezza, un SSD cambia tutto' }
+}
+function RiparaLentezza { PuliziaTemp }
+
+# ---- Spazio sul disco ----
+function DiagDisco {
+    foreach ($v in @(Get-Volume | Where-Object { $_.DriveType -eq 'Fixed' -and $_.DriveLetter })) {
+        $pc = [math]::Round(100 * $v.SizeRemaining / $v.Size)
+        Dato ('Disco ' + $v.DriveLetter + ': libero ' + [math]::Round($v.SizeRemaining / 1GB, 1) + ' GB su ' + [math]::Round($v.Size / 1GB, 1) + ' GB (' + $pc + '%)')
+        if ($v.SizeRemaining -lt 15GB -or $pc -lt 12) { Prob ('poco spazio libero sul disco ' + $v.DriveLetter) }
+    }
+    foreach ($p in @($env:TEMP, (Join-Path $env:SystemRoot 'Temp'), (Join-Path $env:SystemRoot 'SoftwareDistribution\Download'))) {
+        if ($p -and (Test-Path -LiteralPath $p)) {
+            $mb = [math]::Round(((Get-ChildItem -LiteralPath $p -Recurse -Force -File | Measure-Object -Property Length -Sum).Sum) / 1MB)
+            Dato ('Cartella ' + $p + ': ' + $mb + ' MB')
+        }
+    }
+}
+function RiparaDisco {
+    PuliziaTemp
+    Clear-RecycleBin -Force
+    Riga 'Cestino svuotato'
+}
+
+# ---- File di sistema corrotti ----
+function DiagSistema {
+    $bc = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Microsoft-Windows-WER-SystemErrorReporting'; StartTime = (Get-Date).AddDays(-30) } -MaxEvents 3)
+    foreach ($e in $bc) { Dato ('Schermata blu il ' + $e.TimeCreated.ToString('dd/MM/yyyy HH:mm')) }
+    Dato ('Schermate blu negli ultimi 30 giorni: ' + $bc.Count)
+    if (-not $script:sistemaFatto) { Prob 'controllo e riparazione dei file di sistema richiesti (DISM e SFC)' }
+}
+function RiparaSistema {
+    $ok = $auto
+    if (-not $auto) { $r = ''; try { $r = Read-Host '  DISM e SFC possono richiedere 20-30 minuti. Li lancio? (S/N)' } catch {}; $ok = ($r -match '^[sSyY]') }
+    if (-not $ok) { Riga 'Controllo file di sistema saltato.' 'Yellow'; return }
+    Riga 'DISM /RestoreHealth (serve internet per scaricare i file buoni)...'
+    $o1 = (DISM /Online /Cleanup-Image /RestoreHealth 2>&1 | Out-String) -replace "`0", ''
+    Riga ('   ' + (Taglia (($o1.Trim() -split '\r?\n' | Select-Object -Last 3) -join ' | ') 300))
+    Riga 'SFC /scannow...'
+    $o2 = (sfc /scannow 2>&1 | Out-String) -replace "`0", ''
+    Riga ('   ' + (Taglia (($o2.Trim() -split '\r?\n' | Select-Object -Last 3) -join ' | ') 300))
+    $script:sistemaFatto = $true
+    $script:riavvio = $true
+}
+
+# ---- Schermo ----
+function DiagSchermo {
+    foreach ($v in @(Get-CimInstance Win32_VideoController)) {
+        Dato ('Scheda video ' + $v.Name + ': stato ' + $v.Status + ', driver ' + $v.DriverVersion + ', risoluzione ' + $v.CurrentHorizontalResolution + 'x' + $v.CurrentVerticalResolution)
+        if ($v.Status -and $v.Status -ne 'OK') { Prob ('la scheda video ' + $v.Name + ' segnala stato ' + $v.Status) }
+        if ($v.Name -match 'Basic Display') { Prob 'Windows usa il driver video generico: aggiorna i driver (opzione 6 di RinascitaPC)' }
+        elseif ($v.CurrentHorizontalResolution -and $v.CurrentHorizontalResolution -lt 1024) { Prob ('risoluzione molto bassa (' + $v.CurrentHorizontalResolution + ' px): controlla driver e cavo') }
+    }
+    $mon = @(Get-PnpDevice -Class Monitor -PresentOnly)
+    Dato ('Monitor visti da Windows: ' + $mon.Count)
+    if ($mon.Count -eq 0) { Prob 'Windows non vede nessun monitor: controlla cavo e ingresso del monitor' }
+    foreach ($d in @(Get-PnpDevice -Class Display -PresentOnly | Where-Object { $_.Status -eq 'Error' })) { Prob ('scheda video in errore: ' + $d.FriendlyName) }
+    Dato 'Suggerimento: Win+Ctrl+Maiusc+B riavvia il driver video senza riavviare il PC'
+}
+function RiparaSchermo { RiabilitaErrori @('Display', 'Monitor'); [void](pnputil /scan-devices); Start-Sleep -Seconds 3 }
+
+# ---- Periferiche (USB, mouse, tastiera, webcam, scanner...) ----
+function DiagPeriferiche {
+    $err = @(Get-PnpDevice -PresentOnly | Where-Object { $_.Status -eq 'Error' })
+    Dato ('Dispositivi in errore: ' + $err.Count)
+    foreach ($d in @($err | Select-Object -First 10)) { Dato ('  ' + $d.Class + ': ' + $(if ($d.FriendlyName) { $d.FriendlyName } else { $d.InstanceId })) }
+    foreach ($d in $err) { Prob ('dispositivo in errore: ' + $(if ($d.FriendlyName) { $d.FriendlyName } else { $d.InstanceId })) }
+    $usb = @(Get-PnpDevice -Class USB -PresentOnly)
+    Dato ('Dispositivi USB visti: ' + $usb.Count)
+}
+function RiparaPeriferiche { RiabilitaErrori $null; [void](pnputil /scan-devices); Start-Sleep -Seconds 3 }
+
+# ---- Data e ora ----
+function DiagOrario {
+    $tz = Get-TimeZone
+    Dato ('Data e ora del PC: ' + (Get-Date -Format 'dd/MM/yyyy HH:mm') + ', fuso ' + $tz.Id)
+    $s = Get-Service -Name W32Time
+    if ($s) { Dato ('Servizio ora (W32Time): ' + $s.Status + ', avvio ' + $s.StartType); if ($s.Status -ne 'Running' -or $s.StartType -eq 'Disabled') { Prob 'il servizio dell ora di Windows non e attivo' } }
+    Dato 'Se l ora e sbagliata di un ora esatta, controlla il fuso orario in Impostazioni - Ora e lingua'
+}
+function RiparaOrario {
+    Set-Service -Name W32Time -StartupType Automatic
+    Start-Service -Name W32Time
+    Riga ('Sincronizzo l ora: ' + ((w32tm /resync 2>&1 | Out-String) -replace '\s+', ' ').Trim())
+}
+
+# ---- Diagnosi generale (sempre raccolta per l'IA; da sola se nessun tema corrisponde) ----
 function DiagGenerale {
     $os = Get-CimInstance Win32_OperatingSystem
     Dato ('Windows: ' + $os.Caption + ' build ' + $os.BuildNumber + ', acceso da ' + [int]((Get-Date) - $os.LastBootUpTime).TotalDays + ' giorni')
@@ -1556,61 +1920,104 @@ function DiagGenerale {
     $fermi = @(Get-CimInstance Win32_Service -Filter "StartMode='Auto' and State<>'Running'" | Select-Object -First 12 -ExpandProperty Name)
     Dato ('Servizi automatici fermi: ' + $(if ($fermi.Count) { $fermi -join ', ' } else { 'nessuno' }))
     foreach ($e in @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; Level = 2; StartTime = (Get-Date).AddHours(-24) } -MaxEvents 8)) { Dato ('Errore di sistema ' + $e.TimeCreated.ToString('HH:mm') + ' ' + $e.ProviderName + ' id ' + $e.Id) }
+    foreach ($e in @(Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Level = 2; StartTime = (Get-Date).AddHours(-24) } -MaxEvents 6)) { Dato ('Errore di applicazione ' + $e.TimeCreated.ToString('HH:mm') + ' ' + $e.ProviderName + ' id ' + $e.Id) }
     foreach ($d in @(Get-PnpDevice -PresentOnly | Where-Object { $_.Status -eq 'Error' } | Select-Object -First 6)) { Dato ('Dispositivo in errore: ' + $(if ($d.FriendlyName) { $d.FriendlyName } else { $d.InstanceId })) }
 }
 
-function Diagnosi([string]$tema, [bool]$mostra) {
+# ---- Temi: parole chiave della richiesta -> diagnosi e ricetta interna ----
+$Temi = @(
+    @{ n = 'stampante'; re = 'stamp|printer|spooler|toner|inchiostro'; d = 'DiagStampante'; r = 'RiparaStampante' },
+    @{ n = 'internet'; re = 'internet|\brete\b|wifi|wi-fi|connession|\bdns\b|navig|ethernet|router|online'; d = 'DiagInternet'; r = 'RiparaInternet' },
+    @{ n = 'audio'; re = 'audio|suono|casse|altoparlant|volume|microfon|cuffie|\bsento\b'; d = 'DiagAudio'; r = 'RiparaAudio' },
+    @{ n = 'bluetooth'; re = 'bluetooth'; d = 'DiagBluetooth'; r = 'RiparaBluetooth' },
+    @{ n = 'aggiornamenti'; re = 'aggiorn|windows update|\bupdate'; d = 'DiagAggiornamenti'; r = 'RiparaAggiornamenti' },
+    @{ n = 'lentezza'; re = 'lent|rallent|pesante|scatta|\bfreez|si blocca|bloccat|impiant'; d = 'DiagLentezza'; r = 'RiparaLentezza' },
+    @{ n = 'disco'; re = 'spazio|disco pieno|memoria piena|liberare'; d = 'DiagDisco'; r = 'RiparaDisco' },
+    @{ n = 'sistema'; re = 'corrott|schermata blu|blue screen|bsod|errori di windows|file di sistema|\bsfc\b'; d = 'DiagSistema'; r = 'RiparaSistema' },
+    @{ n = 'schermo'; re = 'schermo|monitor|display|risoluzion|\bvideo\b'; d = 'DiagSchermo'; r = 'RiparaSchermo' },
+    @{ n = 'periferiche'; re = '\busb\b|mouse|tastiera|chiavetta|webcam|fotocamera|scanner|periferic'; d = 'DiagPeriferiche'; r = 'RiparaPeriferiche' },
+    @{ n = 'orario'; re = '\bora\b|orario|\bdata\b|orologio|fuso'; d = 'DiagOrario'; r = 'RiparaOrario' }
+)
+
+function Diagnosi($tema, [bool]$mostra) {
     $script:mostra = $mostra
     $script:probl = New-Object Collections.Generic.List[string]
-    if ($tema -eq 'stampante') { DiagStampante } elseif ($tema -eq 'internet') { DiagInternet } else { DiagGenerale }
+    if ($tema) { & ([string]$tema.d) } else { DiagGenerale }
     return @($script:probl)
 }
 
 # ---- Programma principale ----
 $richiesta = [string]$env:CHIEDI_TESTO
 Riga ('=== CHIEDI: "' + $richiesta + '" ===') 'Cyan'
-$temi = @()
-if ($richiesta -match 'stamp|printer|spooler|toner|inchiostro') { $temi += 'stampante' }
-if ($richiesta -match 'internet|rete|wifi|wi-fi|connession|dns|navig|ethernet|router|online') { $temi += 'internet' }
-if ($temi.Count -eq 0) { $temi = @('generale') }
+$scelti = @()
+foreach ($t in $Temi) { if ($richiesta -match $t.re) { $scelti += $t } }
 $online = ($env:HW_RETE -eq '1' -and $env:CHIEDI_KEY -and $env:CHIEDI_URL)
 
 $iniziali = 0
 $script:testo.Clear()
-foreach ($t in $temi) {
-    Riga ('--- Diagnosi: ' + $t) 'Cyan'
+foreach ($t in $scelti) {
+    Riga ('--- Diagnosi: ' + $t.n) 'Cyan'
     $p = @(Diagnosi $t $true)
     $iniziali += $p.Count
     foreach ($x in $p) { Riga ('PROBLEMA: ' + $x) 'Yellow' }
 }
+if ($scelti.Count -eq 0) {
+    Riga '--- Diagnosi generale del PC' 'Cyan'
+    $p = @(Diagnosi $null $true)
+    $iniziali += $p.Count
+    foreach ($x in $p) { Riga ('PROBLEMA: ' + $x) 'Yellow' }
+} elseif ($online) {
+    [void](Diagnosi $null $false)
+}
 if ($iniziali -eq 0) { Riga 'Dalla diagnosi non risulta nessun guasto evidente.' }
+
+# L'IA ragiona a giri: propone, io controllo ed eseguo, lei vede il risultato e riprova (massimo 5 giri)
 $tentataIA = $false
+$esitoIA = ''
 if ($online) {
-    Riga 'Chiedo all IA un piano di riparazione...' 'Cyan'
-    $piano = ChiediIA $richiesta ($script:testo -join "`n")
-    if ($piano -and $piano.spiegazione) { $tentataIA = $true; EseguiPiano $piano }
+    $vuoti = 0
+    for ($giro = 1; $giro -le 5; $giro++) {
+        Riga ('Chiedo all IA (giro ' + $giro + ' di 5)...') 'Cyan'
+        $piano = ChiediIA $richiesta ($script:testo -join "`n") $giro
+        if (-not $piano -or -not $piano.spiegazione) { break }
+        $tentataIA = $true
+        Riga ('IA: ' + $piano.spiegazione) 'Cyan'
+        if ($piano.riavvio) { $script:riavvio = $true }
+        foreach ($a in @($piano.a_mano)) { if ($a) { $script:aMano.Add([string]$a) } }
+        $esitoIA = [string]$piano.esito
+        $cmds = @($piano.comandi)
+        if ($cmds.Count -eq 0) { break }
+        $n = EseguiGiro $piano
+        if ($n -lt 0) { break }
+        if ($n -eq 0) { $vuoti++; if ($vuoti -ge 2) { break } } else { $vuoti = 0 }
+        if ($piano.finito) { break }
+    }
+    if ($tentataIA) { Riga ('Esito secondo l IA: ' + $(if ($esitoIA) { $esitoIA } else { 'non indicato' })) 'Cyan' }
 } elseif ($env:CHIEDI_KEY) {
     Riga 'Senza internet: uso solo le ricette interne.' 'Yellow'
 } else {
     Riga 'IA online non attiva in questa copia: uso le ricette interne.' 'Yellow'
 }
 
-foreach ($t in $temi) {
-    if ($t -eq 'generale') {
-        if (-not $tentataIA) { Riga 'Questa richiesta non ha ancora una ricetta interna e serve internet con la copia ufficiale per ragionarci: la diagnosi e nel rapporto.' 'Yellow'; $script:residui.Add('richiesta senza ricetta interna') }
-        continue
-    }
+# Controllo finale e, se serve, ricette interne
+foreach ($t in $scelti) {
     $r = @(Diagnosi $t $false)
     if ($r.Count -gt 0) {
         if ($tentataIA) { Riga 'Restano punti da sistemare: passo alle ricette interne.' 'Yellow' }
-        if ($t -eq 'stampante') { RiparaStampante } else { RiparaInternet }
+        & ([string]$t.r)
         $r = @(Diagnosi $t $false)
     }
-    if ($r.Count -eq 0) { Riga ('Controllo finale ' + $t + ': tutto a posto.') 'Green' }
+    if ($r.Count -eq 0) { Riga ('Controllo finale ' + $t.n + ': tutto a posto.') 'Green' }
     foreach ($x in $r) { Riga ('RESTA DA FARE A MANO: ' + $x) 'Yellow'; $script:residui.Add($x) }
 }
-if ($script:riavvio) { Riga 'Riavvia il PC per completare il ripristino della rete.' 'Yellow' }
-if (($temi -contains 'stampante') -and $script:residui.Count -eq 0 -and -not $auto) {
+if ($scelti.Count -eq 0 -and -not $tentataIA) {
+    Riga 'Questa richiesta non ha una ricetta interna e per ragionarci serve internet con la copia ufficiale: la diagnosi e nel rapporto.' 'Yellow'
+    $script:residui.Add('richiesta senza ricetta interna')
+}
+foreach ($a in $script:aMano) { Riga ('DA FARE A MANO (IA): ' + $a) 'Yellow'; $script:residui.Add([string]$a) }
+if ($tentataIA -and $scelti.Count -eq 0 -and $esitoIA -and $esitoIA -ne 'risolto' -and $script:aMano.Count -eq 0) { $script:residui.Add('IA: esito ' + $esitoIA) }
+if ($script:riavvio) { Riga 'Riavvia il PC per completare le riparazioni.' 'Yellow' }
+if (($scelti | Where-Object { $_.n -eq 'stampante' }) -and $script:residui.Count -eq 0 -and -not $auto) {
     $vera = @(Get-CimInstance Win32_Printer | Where-Object { $_.Name -notmatch $Virtuali } | Sort-Object { -[int][bool]$_.Default })
     if ($vera.Count -gt 0) {
         $ris = Read-Host ('  Stampo una pagina di prova su "' + $vera[0].Name + '"? (S/N)')
