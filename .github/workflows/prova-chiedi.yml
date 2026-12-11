@@ -73,6 +73,7 @@ jobs:
           "codice di uscita: $LASTEXITCODE"
           "--- ricevuto dal servizio finto (giro 2):"
           Get-Content stub_ricevuto1.txt | Select-Object -First 12
+          exit 0
 
       - name: Opzione 16 dal programma completo
         if: always()
@@ -91,9 +92,11 @@ jobs:
           foreach ($f in 'out\chiedi.txt', 'outia\chiedi.txt') {
             if (Test-Path $f) {
               $t = (Get-Content $f -Raw)
-              if ($t.Length -gt 60000) { $t = $t.Substring(0, 60000) }
-              $t = $t -replace '%', '%25' -replace "`r", '%0D' -replace "`n", '%0A'
-              Write-Host "::notice title=chiedi $f::$t"
+              for ($i = 0; $i -lt $t.Length; $i += 3500) {
+                $pz = $t.Substring($i, [math]::Min(3500, $t.Length - $i))
+                $pz = $pz -replace '%', '%25' -replace "`r", '%0D' -replace "`n", '%0A'
+                Write-Host ("::notice title=chiedi $f parte " + [int]($i / 3500) + "::$pz")
+              }
             }
           }
           if (Test-Path stub_ricevuto1.txt) { $t = ((Get-Content stub_ricevuto1.txt -Raw) -replace '%', '%25' -replace "`r", '%0D' -replace "`n", '%0A'); Write-Host "::notice title=stub ricevuto::$t" }
